@@ -7,7 +7,7 @@ struct svc_session g_sess[SVC_MAX_SESSIONS];
 static uint8_t *g_pool[SVC_PIC_SLOTS];
 static uint8_t g_pool_used[SVC_PIC_SLOTS];
 static uint8_t *g_stage;
-static char g_shm[CHS_SHM_DIR_MAX] = "/dev/shmem";
+static char g_shm[CHS_SHM_DIR_MAX] = CHS_SHM_DEFAULT;
 static uint32_t g_next_id;
 static uint32_t g_pid_check;
 

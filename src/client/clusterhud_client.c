@@ -39,7 +39,7 @@
 #define ST_HELLO 0
 #define ST_READY 1
 
-#define SHM_DEFAULT "/dev/shmem"
+#define SHM_DEFAULT CHS_SHM_DEFAULT
 /* the shared-file directory: one limit for the library and the service (CHS_SHM_DIR_MAX, src/port/chs_port.h), checked at chs_open */
 typedef char chs_shm_default_fits[(sizeof SHM_DEFAULT <= CHS_SHM_DIR_MAX) ? 1 : -1];
 

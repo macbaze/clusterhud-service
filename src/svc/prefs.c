@@ -1,7 +1,7 @@
 /* prefs: the user's switches, one file per key under $CLUSTERHUD_HOME/prefs/. */
 #include "svc.h"
 
-#define DEFAULT_HOME "/var/opt/hmi/data/rw/clusterhud"
+#define DEFAULT_HOME CHS_HOME_DEFAULT
 
 static char g_dir[160];
 

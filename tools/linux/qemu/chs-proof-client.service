@@ -1,0 +1,9 @@
+[Unit]
+Description=clusterhud test client as CARPLAY runs (user carplay, KillMode none)
+[Service]
+Type=oneshot
+User=carplay
+Group=carplay
+KillMode=none
+Environment="LD_LIBRARY_PATH=/usr/lib:/usr/local/lib:/usr/local/lib/cinemo:/usr/local/lib/cinemo/cinemo" "CLUSTERHUD_HOME=/opt/app/cisu/clusterhud" "CHS_TOOL=caps"
+ExecStart=/bin/sh -c "LD_PRELOAD=/opt/app/cisu/clusterhud/libchs-tool.so /bin/cat > /dev/shm/chs-tool.stdout 2>&1"

@@ -21,7 +21,7 @@
 
 extern void *malloc(size_t);
 
-#define OUT_FILE "/dev/shmem/chs-tool.out"
+#define OUT_FILE CHS_SHM_DEFAULT "/chs-tool.out"
 static int g_out = -1;
 
 static void say(const char *fmt, ...)

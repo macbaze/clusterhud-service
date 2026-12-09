@@ -1,0 +1,5 @@
+[Unit]
+Description=clusterhud QEMU proof
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/local/bin/chs-proof.sh

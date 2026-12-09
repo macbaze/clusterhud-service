@@ -38,9 +38,66 @@ int chs_spawn_service(void)
   return 0;
 }
 
+#elif defined(CHS_LINUX)
+
+/* EntryNav2 (research, docs/ENTRYNAV2.md): no spawnle. Fork twice so that the service is not the app's child (the app never has
+ * to reap it, as P_NOWAITO on QNX), then exec /bin/sh with the same one-line script the QNX branch runs:
+ *   CLUSTERHUD_HOME='<home>' LD_PRELOAD='<home>/libclusterhud-svc.so' exec /bin/cat < /dev/null > /dev/null 2>&1
+ * The intermediate child exits at once; the waitpid for it is the only wait and lasts one fork. Between fork and exec only
+ * async-signal-safe calls (setsid, execle, _exit): the app may have threads (CARPLAY has many). Nothing is left to reap. */
+static char g_script[512];
+static char *g_envp[8];
+static char g_ld[1024];
+static char g_path[] = "PATH=/bin:/usr/bin:/sbin:/usr/sbin:/usr/local/bin";
+
+static int put(char *dst, int at, int cap, const char *s)
+{
+  while (*s && at < cap - 1) dst[at++] = *s++;
+  dst[at] = 0;
+  return at;
+}
+
+
+int chs_spawn_service(void)
+{
+  const char *home = getenv("CLUSTERHUD_HOME");
+  const char *ld = getenv("LD_LIBRARY_PATH");
+  const char *p;
+  int n, k = 0, pid, st;
+
+  if (!home || !*home) home = CHS_HOME_DEFAULT;
+  for (p = home; *p; p++)
+    if (*p == '\'') { home = CHS_HOME_DEFAULT; break; }
+  n = put(g_script, 0, (int)sizeof g_script, "CLUSTERHUD_HOME='");
+  n = put(g_script, n, (int)sizeof g_script, home);
+  n = put(g_script, n, (int)sizeof g_script, "' LD_PRELOAD='");
+  n = put(g_script, n, (int)sizeof g_script, home);
+  n = put(g_script, n, (int)sizeof g_script, "/libclusterhud-svc.so' exec /bin/cat < /dev/null > /dev/null 2>&1");
+  if (n >= (int)sizeof g_script - 1) return -1;
+  g_envp[k++] = g_path;
+  if (ld && *ld) {
+    n = put(g_ld, 0, (int)sizeof g_ld, "LD_LIBRARY_PATH=");
+    n = put(g_ld, n, (int)sizeof g_ld, ld);
+    if (n < (int)sizeof g_ld - 1) g_envp[k++] = g_ld;
+  }
+  g_envp[k] = 0;
+
+  pid = fork();
+  if (pid < 0) return -1;
+  if (pid == 0) {
+    if (fork() == 0) {
+      setsid();
+      execle("/bin/sh", "sh", "-c", g_script, (char *)0, g_envp);
+    }
+    _exit(0);
+  }
+  waitpid(pid, &st, 0);
+  return 0;
+}
+
 #else
 
-#define CHS_DEFAULT_HOME "/var/opt/hmi/data/rw/clusterhud"
+#define CHS_DEFAULT_HOME CHS_HOME_DEFAULT
 
 /* The head unit: started like nbtevo-carplay-advanced's helpers, but with spawn() and an explicit descriptor map (below) (rghook.c rg_watch_once, rghook.c:1353-1378, which is
  * known to work in the car, used spawnle(P_NOWAITO, "/bin/ksh", "ksh", "-c", <script>, 0, envp)) with a script that runs

@@ -85,6 +85,129 @@ static inline void chs_sa_get(const struct chs_sockaddr_in *sa, uint32_t *ip_hos
 /* getpeername as the unit's code reaches it (a dlsym'd pointer, see the head-unit part): the same pointer type on both builds. */
 typedef int (*chs_getpeername_fn)(int, void *, unsigned *);
 
+#define CHS_SHM_DEFAULT  "/dev/shmem" /* unchanged on a computer: tests and tools set CHS_SHM_DIR */
+#define CHS_HOME_DEFAULT "/var/opt/hmi/data/rw/clusterhud"
+
+#elif defined(CHS_LINUX) /* ---- EntryNav2 / Entry Evo: Linux 3.12, Ubuntu EGLIBC 2.15, ARMv7 hard-float ----------- */
+
+/* Research build (docs/ENTRYNAV2.md, build_linux.sh): the same freestanding rules as the QNX unit, other numbers. Marks:
+ *   [L] symbol checked by the link: build_linux.sh links with -z defs against the unit's own libc.so.6 / libdl.so.2 / librt.so.1
+ *       (rootfs of 3bb8 002_079_004), so a name that is not exported there fails the build.
+ *   [Q] constant used by a call that ran in QEMU with the unit's glibc and kernel 6.1 (docs/ENTRYNAV2.md "QEMU proof").
+ *   [A] Linux ARM EABI value (asm-generic / glibc bits for ARM), written from the public headers, not yet exercised. */
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef long ssize_t;
+
+extern void *memcpy(void *, const void *, size_t);   /* [L] */
+extern void *memmove(void *, const void *, size_t);  /* [L] */
+extern void *memset(void *, int, size_t);            /* [L] */
+extern int memcmp(const void *, const void *, size_t);
+extern int strcmp(const char *, const char *);
+extern size_t strlen(const char *);
+extern void *malloc(size_t);
+extern void *calloc(size_t, size_t);
+extern void free(void *);
+
+extern char *getenv(const char *);
+extern int getpid(void);
+extern int kill(int, int);
+extern void _exit(int);
+extern void (*signal(int, void (*)(int)))(int);
+#define SIGPIPE 13                      /* [A] */
+#define SIG_IGN ((void (*)(int))1)      /* [A] */
+#define SIGTERM 15                      /* [A] */
+extern int snprintf(char *, size_t, const char *, ...);
+extern int vsnprintf(char *, size_t, const char *, va_list);
+extern int usleep(unsigned);
+
+extern int open(const char *, int, ...);
+extern ssize_t read(int, void *, size_t);
+extern ssize_t write(int, const void *, size_t);
+extern int close(int);
+extern int unlink(const char *);
+extern int rename(const char *, const char *);
+extern int mkdir(const char *, unsigned);
+extern int chmod(const char *, unsigned);
+extern long lseek(int, long, int);  /* 32-bit off_t: the unit's glibc without _FILE_OFFSET_BITS=64 */
+static inline long chs_lseek(int fd, long off, int whence) { return lseek(fd, off, whence); }
+
+#define O_RDONLY   0       /* [A] */
+#define O_WRONLY   1       /* [A] */
+#define O_RDWR     2       /* [A] */
+#define O_CREAT    0x40    /* [A] 0100 octal */
+#define O_TRUNC    0x200   /* [A] 01000 octal */
+#define O_APPEND   0x400   /* [A] 02000 octal */
+#define O_NONBLOCK 0x800   /* [Q] 04000 octal */
+#define SEEK_SET   0
+#define SEEK_END   2
+extern int fcntl(int, int, ...);
+#define F_GETFL 3          /* [Q] */
+#define F_SETFL 4          /* [Q] */
+
+/* errno lives behind __errno_location in glibc (QNX: __get_errno_ptr) */
+extern int *__errno_location(void);
+#define errno (*__errno_location())
+#define EPERM 1
+#define ESRCH 3
+#define EINTR 4
+#define EAGAIN 11          /* [Q] */
+#define EWOULDBLOCK 11
+
+/* clock_gettime is in librt.so.1 on glibc 2.15 (it moved into libc only in 2.17): build_linux.sh links librt [L] */
+struct timespec { long tv_sec, tv_nsec; };
+extern int clock_gettime(int, struct timespec *);
+#define CLOCK_REALTIME  0
+#define CLOCK_MONOTONIC 1  /* [Q] QNX: 2 */
+
+/* dlopen / dlsym are in libdl.so.2 on glibc 2.15 [L] */
+extern void *dlopen(const char *, int);
+extern void *dlsym(void *, const char *);
+#define RTLD_NOW 2         /* [Q] */
+
+/* starting a process: no spawnle on Linux; src/client/spawn.c forks twice and execs /bin/sh (CHS_LINUX branch) */
+extern int fork(void);
+extern int setsid(void);
+extern int execle(const char *, const char *, ...);
+extern int waitpid(int, int *, int);
+
+/* sockets are in libc.so.6 itself; the code still looks them up with dlsym (one path for both units) */
+#define CHS_LIBSOCKET "libc.so.6"
+#define AF_INET       2    /* [Q] */
+#define SOCK_STREAM   1    /* [A] */
+#define SOCK_DGRAM    2    /* [Q] */
+#define MSG_PEEK      0x2  /* [Q] */
+#define MSG_DONTWAIT  0x40 /* [Q] QNX: 0x80 */
+/* Linux sockaddr_in: no length byte, 16-bit family in host order (little-endian on the unit), port and address big-endian */
+struct chs_sockaddr_in { uint8_t family[2], port[2], addr[4], zero[8]; };
+typedef unsigned socklen_t;
+typedef int (*chs_getpeername_fn)(int, void *, unsigned *);
+static inline void chs_sa_set(struct chs_sockaddr_in *sa, uint32_t ip_host_order, uint16_t port_host_order)
+{
+  unsigned i;
+  uint8_t *z = (uint8_t *)sa;
+  for (i = 0; i < sizeof *sa; i++) z[i] = 0;
+  sa->family[0] = AF_INET;
+  sa->port[0] = (uint8_t)(port_host_order >> 8);
+  sa->port[1] = (uint8_t)port_host_order;
+  sa->addr[0] = (uint8_t)(ip_host_order >> 24);
+  sa->addr[1] = (uint8_t)(ip_host_order >> 16);
+  sa->addr[2] = (uint8_t)(ip_host_order >> 8);
+  sa->addr[3] = (uint8_t)ip_host_order;
+}
+static inline void chs_sa_get(const struct chs_sockaddr_in *sa, uint32_t *ip_host_order, uint16_t *port_host_order)
+{
+  *port_host_order = (uint16_t)(((unsigned)sa->port[0] << 8) | sa->port[1]);
+  *ip_host_order = ((uint32_t)sa->addr[0] << 24) | ((uint32_t)sa->addr[1] << 16) | ((uint32_t)sa->addr[2] << 8) | sa->addr[3];
+}
+
+/* /dev/shm is systemd's tmpfs on the unit. The home: /var/local is persistent but mounted noexec (PerspartitionMount.sh),
+ * so the service library cannot be preloaded from there; /opt/app/cisu (mmcblk0p6) is persistent and executable. */
+#define CHS_SHM_DEFAULT  "/dev/shm"
+#define CHS_HOME_DEFAULT "/opt/app/cisu/clusterhud"
+
 #else /* ---- the head unit ------------------------------------------------------------------------------------------ */
 
 #include <stdarg.h>
@@ -240,6 +363,9 @@ static inline void chs_sa_get(const struct chs_sockaddr_in *sa, uint32_t *ip_hos
   *port_host_order = (uint16_t)(((unsigned)sa->port[0] << 8) | sa->port[1]);
   *ip_host_order = ((uint32_t)sa->addr[0] << 24) | ((uint32_t)sa->addr[1] << 16) | ((uint32_t)sa->addr[2] << 8) | sa->addr[3];
 }
+
+#define CHS_SHM_DEFAULT  "/dev/shmem"
+#define CHS_HOME_DEFAULT "/var/opt/hmi/data/rw/clusterhud"
 
 #endif /* CHS_HOST */
 

@@ -17,7 +17,7 @@ static void file_start(void)
 {
   const char *dir = getenv("CHS_SHM_DIR");
   unsigned n;
-  if (!dir || !*dir) dir = "/dev/shmem";
+  if (!dir || !*dir) dir = CHS_SHM_DEFAULT;
   n = scopy(g_path, sizeof g_path, dir);
   scopy(g_path + n, sizeof g_path - n, "/clusterhud-ric-factory");
 }

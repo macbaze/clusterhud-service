@@ -1326,7 +1326,7 @@ static void pidfile_write(void)
 int chs_core_init(void)
 {
   uint16_t port = CHS_PORT;
-  char shm[CHS_SHM_DIR_MAX] = "/dev/shmem";
+  char shm[CHS_SHM_DIR_MAX] = CHS_SHM_DEFAULT;
   unsigned i;
 #ifdef CHS_HOST
   {

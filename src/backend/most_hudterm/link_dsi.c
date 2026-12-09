@@ -22,7 +22,7 @@
  */
 #include "most_int.h"
 
-#ifndef CHS_HOST
+#if !defined(CHS_HOST) && !defined(CHS_LINUX) /* Linux: link_vmost.c */
 
 extern int pthread_create(int *, const void *, void *(*)(void *), void *); /* [V] build.sh VERIFIED_IMPORTS */
 

@@ -228,7 +228,7 @@ static void enter(struct ric_ctx *r, uint8_t state)
 static void marker_path(char *p, unsigned cap)
 {
   const char *dir = getenv("CHS_SHM_DIR");
-  if (!dir || !*dir) dir = "/dev/shmem";
+  if (!dir || !*dir) dir = CHS_SHM_DEFAULT;
   snprintf(p, cap, "%s/%s", dir, RIC_MARKER_NAME);
 }
 

@@ -18,7 +18,7 @@
  */
 #include "most_int.h"
 
-#define DEFAULT_HOME "/var/opt/hmi/data/rw/clusterhud"
+#define DEFAULT_HOME CHS_HOME_DEFAULT
 #define COMP_BYTES (160u * 1024u)    /* one compressed picture per terminal: the 6WB's slot is 135,540 bytes */
 #define SCRATCH_BYTES (512u * 1024u) /* rle32 of a 482 x 211 picture (the 6WB's box up to 0.5.15) needs 406,808 */
 
