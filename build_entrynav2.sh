@@ -6,6 +6,7 @@
 #   libclusterhud-draw.a   the drawing helpers (src/draw), linked by apps that want them
 #   libchs-tool.so         tools/target/chs_tool.c (CHS_TOOL=caps LD_PRELOAD=... /bin/cat)
 #   clusterhud.version     as build.sh
+#   clusterhud.service     the optional systemd unit (root, restart, CHS_KEEP)
 # Same rules as build.sh (docs/BUILD_RULES.md: freestanding, chs_port.h only, no division by a variable), other target:
 #   clang -target armv7-unknown-linux-gnueabihf -mfloat-abi=hard ... -DCHS_LINUX
 # The link: with a copy of the unit's root file system (ENTRY_ROOTFS, default the 3bb8 002_079_004 extraction; never in git) it is
@@ -99,4 +100,6 @@ fi
 read -r CHS_VERSION < VERSION || true
 case "$CHS_VERSION" in [0-9]*.[0-9]*.[0-9]*) ;; *) die "VERSION must hold major.minor.patch" ;; esac
 echo "$CHS_VERSION" > "$OUT/clusterhud.version"
+# the optional supervised start (tools/linux/clusterhud.service): shipped next to the service, installed only by installers that remount /
+cp tools/linux/clusterhud.service "$OUT/clusterhud.service"
 ls -l "$OUT"

@@ -2351,6 +2351,23 @@ static void t_exit(void)
   cl_close(&c);
   teardown();
 
+  /* CHS_KEEP: a supervised service (EntryNav2 clusterhud.service) never ends idle; "0" is off */
+  setenv("CHS_KEEP", "1", 1);
+  setup();
+  fk_display_all(0, CHS_DISPLAY_HUD);
+  start();
+  step_ms(120000);
+  CHECK_EQ(chs_core_done(), 0);
+  teardown();
+  setenv("CHS_KEEP", "0", 1);
+  setup();
+  fk_display_all(0, CHS_DISPLAY_HUD);
+  start();
+  step_ms(61000);
+  CHECK_EQ(chs_core_done(), 1);
+  teardown();
+  unsetenv("CHS_KEEP");
+
   /* shutdown clears what was drawn and removes the state file */
   setup();
   fk_display_all(0, CHS_DISPLAY_HUD);

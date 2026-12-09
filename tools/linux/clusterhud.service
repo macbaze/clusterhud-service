@@ -1,0 +1,27 @@
+# clusterhud.service - OPTIONAL supervised start of the clusterhud service on EntryNav2 / Entry Evo (docs/ENTRYNAV2.md
+# "Installing the service on EntryNav2"). Without it the first app that needs the service starts it under its own user; with it
+# systemd starts it as root, restarts it when it ends, and CHS_KEEP keeps it up with no sessions, so apps never start a second
+# one under their own user. When: with the boot phase that starts CarPlay (navigation.target, which navigation.path starts once the
+# boot manager writes /tmp/bootwart/bootwart_multimedia_start_navigation), ordered before CARPLAY.service so the service holds
+# the port before CarPlay's client looks for it, and after the CISU partition (/opt/app/cisu, aufs_mount.service).
+# Root also brings what a user cannot have: CAP_NET_RAW (the cluster's SOME/IP-SD offers) and every file of the home.
+# Install (an app's installer, / remounted rw for it): copy to /etc/systemd/system/, link it into navigation.target.wants/ and
+# unfocussed.target.wants/, remount ro. Remove both before the service files on uninstall. If the library is not there the unit does nothing.
+# systemd 206 on the unit: only directives that version has.
+[Unit]
+Description=clusterhud (cluster and HUD output for apps)
+After=aufs_mount.service vmostd.service dbus_session.socket
+Before=CARPLAY.service
+ConditionPathExists=/opt/app/cisu/clusterhud/libclusterhud-svc.so
+
+[Service]
+Type=simple
+Environment="CLUSTERHUD_HOME=/opt/app/cisu/clusterhud" "LD_LIBRARY_PATH=/usr/lib:/usr/local/lib" "CHS_KEEP=1" "LD_PRELOAD=/opt/app/cisu/clusterhud/libclusterhud-svc.so"
+ExecStart=/bin/cat
+StandardInput=null
+StandardOutput=null
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=navigation.target unfocussed.target

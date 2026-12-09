@@ -147,7 +147,12 @@ void prefs_load(struct arb_env *env, const struct svc_session *sess, struct pref
     if (nn < ARB_ORDER_MAX && exists(key)) chs_scopy(env->near_off[nn++], sess[i].app, 16);
   }
   env->standalone = (uint8_t)exists("standalone");
-  f->keep = (uint8_t)exists("keep");
+  /* switch keep, or CHS_KEEP in the environment: a service a supervisor starts (EntryNav2's clusterhud.service) never ends when
+   * idle, so no app has to start a second one under its own user */
+  {
+    const char *k = getenv("CHS_KEEP");
+    f->keep = (uint8_t)(exists("keep") || (k && k[0] && !(k[0] == '0' && !k[1])));
+  }
   val[0] = 0;
   f->log = 1;
   if (prefs_get("log", val, sizeof val) == 0 && val[0] >= '0' && val[0] <= '2') f->log = (uint8_t)(val[0] - '0');

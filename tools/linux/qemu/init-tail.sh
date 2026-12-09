@@ -9,6 +9,12 @@ echo 2 > $H/prefs/log; echo 1.0.0 > $H/version; : > $H/users/chs-tool
 /bin/busybox chmod 0777 $H/prefs $H/users $H/state
 /bin/busybox cp /chs/chs-proof.sh /newroot/usr/local/bin/chs-proof.sh
 /bin/busybox cp /chs/chs-proof.service /chs/chs-proof-client.service /newroot/etc/systemd/system/
+# PROOF=unit: the optional supervised start, installed as an installer would (unit file + link into unfocussed.target.wants)
+if [ -f /chs/clusterhud.service ]; then
+  /bin/busybox cp /chs/clusterhud.service /newroot/etc/systemd/system/
+  /bin/busybox ln -sf ../clusterhud.service /newroot/etc/systemd/system/unfocussed.target.wants/clusterhud.service
+  /bin/busybox ln -sf ../clusterhud.service /newroot/etc/systemd/system/navigation.target.wants/clusterhud.service
+fi
 /bin/busybox ln -sf ../chs-proof.service /newroot/etc/systemd/system/multi-user.target.wants/chs-proof.service
 echo "idemu-entryevo: clusterhud proof files in place"
 exec /bin/busybox switch_root /newroot /lib/systemd/systemd

@@ -218,6 +218,31 @@ ARCHITECTURE "Installing the service" holds, with these places and modes (the se
   spawn passes the app's own on. `CLUSTERHUD_HOME` only when it is not the default.
 - Stop: pid in `/dev/shm/clusterhud-pid`, check the process is `cat`, SIGTERM (proven in QEMU).
 
+**Optional: the service under systemd, as root** (`plugin/entrynav2/clusterhud.service`, from `tools/linux/clusterhud.service`).
+The default stays as above: the first app that needs the service starts it under its own user, and nothing of the read-only system
+changes. An installer that already remounts `/` (as Jiraiya's does for its own files) may add the unit instead:
+
+| | App-started (default) | `clusterhud.service` (optional) |
+|---|---|---|
+| User | the app's (`carplay` for CarPlay, root for an HMI plugin) | root |
+| Start | at the first `chs_open()` | with the boot phase that starts CarPlay (`navigation.target`, started by `navigation.path` when the boot manager writes `/tmp/bootwart/bootwart_multimedia_start_navigation`), **before `CARPLAY.service`**, after the CISU partition (`aufs_mount.service`), vmostd and the session bus |
+| Idle | ends after 60 s without sessions | never (`CHS_KEEP=1`) |
+| Crash | the next app call starts it again | systemd starts it again after 5 s (`Restart=always`) |
+| Install | files on `/opt/app/cisu` only | also `/etc/systemd/system/clusterhud.service` and links in `navigation.target.wants/` and `unfocussed.target.wants/` (`/` remounted rw, then ro) |
+| Firmware update | untouched (CISU partition) | the unit in `/etc` may be lost: the service falls back to app-started |
+| Extra rights | — | `CAP_NET_RAW` (reading the cluster's SOME/IP-SD offers: not used yet) |
+
+With the unit present, the service under systemd holds the UDP port, so an app's `chs_open()` finds it and starts nothing; if an
+app-started one was there first, the unit's copy fails to bind and is retried every 5 s until the other one ends.
+Checked in QEMU (`tools/linux/qemu/run_proof.sh` with `PROOF=unit`, `docs/entrynav2/qemu-run-2026-12-09-unit.txt`): systemd
+orders `CARPLAY.service` after `clusterhud.service`; with the CarPlay boot phase triggered both start jobs wait for
+`focussed.target`, clusterhud's first (QEMU never reaches that target: the HMI has no GPU there, so the unit was then started
+without its ordering); as root on port 42890, a `carplay` client used it and started nothing, still up after 70 s with no session,
+`kill -9` → started again by systemd, `systemctl stop` → SIGTERM, a clean end, not started again.
+`ConditionPathExists` on the library: after an uninstall that left the unit behind, systemd starts nothing. To uninstall, remove
+the link and the unit first, then `systemctl stop clusterhud.service`, then the files. Replacing the service: SIGTERM as above;
+systemd then starts the new file.
+
 ## 7. Open questions that need a car
 
 1. **Access:** which Entry Evo software do #43's F54 and #19's G20 run (002_079 here; 002_156 / 002_176 not extracted)? Root SSH

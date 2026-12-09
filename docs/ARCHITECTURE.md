@@ -160,7 +160,7 @@ Files in `$CLUSTERHUD_HOME/prefs/`, one per key; content is the value, an absent
 | `overlay_off_<app>` | any | nothing is drawn over that app's pictures (rule 10) |
 | `overlay_near_off` | any | no overlay over a picture whose app has a near turn (rule 10) |
 | `standalone` | any | the service owns nothing |
-| `keep` | any | service stays up with no session |
+| `keep` | any | service stays up with no session (also the environment variable `CHS_KEEP`, set by EntryNav2's optional `clusterhud.service`) |
 | `family` | a family name | skips detection |
 | `log` | `0`–`2` | log level, to `/dev/shmem/clusterhud.log` |
 | `most_tx` | `0`–`4` | forces the MOST transmission type (read when the service starts). `1`, `2` and `3` all mean MOST High and go as type 2 (single calls, bitmaps in MOST High segments): on a BMW F33 6WB (issue #89) type 2 took 368 bytes in 42–66 ms and 10 KB in 150–174 ms, about 3.5 times faster than 1 or 3. The service never sends type 1 or 3. Pictures (C05) never go as type 0, whatever the value: with `0` only the other calls go on the control channel and the pictures go as type 2 (see "most-hudterm" below) |
