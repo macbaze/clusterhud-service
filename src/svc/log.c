@@ -12,7 +12,8 @@ void svc_log_open(const char *dir)
 {
   chs_scopy(g_path, dir, sizeof g_path);
   chs_scat(g_path, "/clusterhud.log", sizeof g_path);
-  g_fd = open(g_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+  g_fd = open(g_path, O_WRONLY | O_CREAT | O_APPEND, CHS_FILE_MODE);
+  if (g_fd >= 0) chs_shared(g_path, CHS_FILE_MODE);
   g_bytes = 0;
 }
 
@@ -41,7 +42,7 @@ void chs_log(int level, const char *fmt, ...)
   buf[n++] = '\n';
   if (g_bytes + n > LOG_MAX_BYTES) {
     close(g_fd);
-    g_fd = open(g_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    g_fd = open(g_path, O_WRONLY | O_CREAT | O_TRUNC, CHS_FILE_MODE);
     g_bytes = 0;
     if (g_fd < 0) return;
   }

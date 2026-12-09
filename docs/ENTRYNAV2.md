@@ -1,4 +1,8 @@
-# clusterhud on EntryNav2 / Entry Evo (research, 2026-12-09)
+# clusterhud on EntryNav2 / Entry Evo
+
+Status (2026-12-09): **the service side is done** — `TARGET=entrynav2 ./build.sh`, vMOST link, SOME/IP port candidates, BMW
+navigation watch over D-Bus, shared files for several users; host tests and two QEMU runs on the unit's own image. Not done: the
+CarPlay client (a preload into Cinemo's CARPLAY), an app's installer, any car session. Sections 3, 5 and 6 say what was built.
 
 Can the clusterhud service run on BMW/MINI **EntryNav2** head units (called *Entry Evo* / *EntryEVO* inside their software, PSdZ
 ECU HU-ENTRYEVO, SWFL 3bb8–3bcf), and how? Asked by nbtevo-carplay-advanced issues #43 (2021 MINI Clubman F54, factory HUD,
@@ -100,30 +104,33 @@ RIC types; not needed for the port).
 StopGuidance becomes (libVMostAdapter `MostAdapterGuiding::onRG_StopGuidance_startResultAck`). From Jiraiya's `evo_bmw_guidance`
 notes, not checked here.
 
-**Better than DSI for factory detection:** a vMOST shadow of 82/00 receives *copies of the navigation's calls* (Jiraiya listens to
-them to learn the field layout), where clusterhud's DSI client on NBT Evo sees only the cluster's answers and needs the HMI
-plugin's `SEEN` forwarding (0.4.0). On EntryNav2 `factory.c`'s own-link path (`observe()`) should work as designed, without the
-plugin. To confirm in a car.
+**Factory detection: not from MOST copies.** Checked in QEMU: while our service held the 82/00 shadow, the unit's own
+`vmostctl` (another local client) sent 0x210, 0xC04 and 0x204 calls on 82/00; vmostd passed them to the IPU and gave our shadow
+no copy (`docs/entrynav2/qemu-run-2026-12-09-service.txt`). So EB navigation's drawing is not visible to us on the head unit
+itself (whether the bus or the IPU echoes calls back is a car question). The service asks EB navigation instead:
+`com.bmw.navigation.guiding.Guiding.getGuidanceActiveAttribute` on the session bus (`src/svc/navwatch.c`, below); its answer is the
+factory flag both back ends take.
 
 ## 3. clusterhud's portability layer: what changes
 
-Done in this branch (research quality, host tests and the QNX build unchanged):
+Done in this branch (host tests and the QNX build unchanged):
 
 | Piece | QNX today | EntryNav2 | Size | State |
 |---|---|---|---|---|
-| Build target | `build.sh`: `armv7-none-eabi`, soft-float, link against an empty `libc.so.3` stand-in, import list checked by name | `build_linux.sh`: `armv7-unknown-linux-gnueabihf`, hard-float, `-DCHS_LINUX`, link **against the unit's own** `libc.so.6` / `libdl.so.2` / `librt.so.1` with `-z defs` (a missing export fails the build) | 70 lines | done; to fold into `build.sh` as a target |
+| Build target | `build.sh`: `armv7-none-eabi`, soft-float, link against an empty `libc.so.3` stand-in, import list checked by name | `TARGET=entrynav2 ./build.sh` → `build_entrynav2.sh`: `armv7-unknown-linux-gnueabihf`, hard-float, `-DCHS_LINUX`, into `plugin/entrynav2/` (service, client, draw library, `libchs-tool.so`, `clusterhud.version`). With a copy of the unit's root file system the link is made **against the unit's own** `libc.so.6` / `libdl.so.2` / `librt.so.1` with `-z defs`; without one, against stand-ins and a verified import list | 110 lines | done |
 | Port header `chs_port.h` | QNX constants, `__get_errno_ptr`, BSD `sockaddr_in` with length byte, sockets in `libsocket.so.3` | `#elif defined(CHS_LINUX)` section: glibc ARM numbers (`O_NONBLOCK` 0x800, `MSG_DONTWAIT` 0x40, `CLOCK_MONOTONIC` 1, `O_CREAT` 0x40 …), `__errno_location`, Linux `sockaddr_in`, sockets looked up in `libc.so.6`; new `CHS_SHM_DEFAULT` / `CHS_HOME_DEFAULT` for every build (replacing 8 literals) | +130 lines | done; marks [L] link-checked, [Q] exercised in QEMU, [A] header values not yet exercised |
 | Start (`spawn.c`) | `spawnle(P_NOWAITO, "/bin/ksh", …)` | fork twice + `setsid` + `execle("/bin/sh", "-c", "… LD_PRELOAD=<home>/libclusterhud-svc.so exec /bin/cat")`; forwards `LD_LIBRARY_PATH` | +55 lines | done, proven in QEMU |
-| Service entry (`main_qnx.c`) | constructor of a preload into `/bin/cat` | unchanged: works as is on glibc | 0 | proven |
-| MOST link | `link_dsi.c` (C++ ABI of `libsys_dsi_colibry`, DSI thread, ring) | `link_vmost.c`: `dlopen("libvmostclient.so.1")`, connect without a GLib thread, shadow 82/00, 82/02, 52/00, send tx 0 / tx 2 + flush 0x300, callback into a ring on the service thread, registry ask (02/00 A01) | 230 lines | written; proven up to the IPU link in QEMU (no cluster there) |
-| SOME/IP (`someip-ric`) | `libsocket.so.3` via dlsym | the same code; sockets from `libc.so.6` | 0 | builds, opens in QEMU; needs the port from SD offers (below) |
+| Service entry (`main_preload.c`, was `main_qnx.c`) | constructor of a preload into `/bin/cat` | the same file | 0 | proven |
+| MOST link | `link_dsi.c` (C++ ABI of `libsys_dsi_colibry`, DSI thread, ring) | `link_vmost.c` + `vmost.h`: `dlopen("libvmostclient.so.1")`, connect without a GLib thread, shadows 82/00, 82/02, 52/00, 02/00, own address from `vmostOwnAddrGet` (0x0100 in QEMU), send tx 0 / tx 2 + flush 0x300, callback into a ring on the service thread, registry ask (02/00 A01), connection lost → detached, new connection every 5 s (never a second `vmostDisconnect`), `CHS_VMOST_TRACE` | 310 lines | done; host tests `tests/vmost` (stand-in library), QEMU up to the IPU link |
+| SOME/IP (`someip-ric`) | `libsocket.so.3` via dlsym | the same code; sockets from `libc.so.6`. New for every build: port candidates 30502, then 32502 (switch `ric_ports`, `CHS_RIC_ADDR a.b.c.d:p[,p…]`), the first port a connection stood on is kept — its own commit, for `main` too | +60 lines | done; `tests/ric` |
 | Picture-in-picture output (`pip_out.c`) | QNX Screen window on display 2 | would be Wayland/IVI LayerManager (`LayerManagerControl`, `winston`); entry clusters' video sink unknown | — | **not ported** (`PIP=1` fails); not needed for guidance |
-| Home and data | `/var/opt/hmi/data/rw/clusterhud` | binaries on `/opt/app/cisu/clusterhud` (exec); writable parts must be writable by `carplay` (QEMU: "cannot write …/state/most_tx_00" with a root-owned home) | — | install decision |
+| Home and data | `/var/opt/hmi/data/rw/clusterhud` | `CHS_HOME_DEFAULT` `/opt/app/cisu/clusterhud`; everything the service and client create is mode 0666 / 0777 on EntryNav2 (`CHS_FILE_MODE`, `CHS_DIR_MODE`, `chs_shared()` after the umask), so a service started by root (an HMI plugin) and one started by `carplay` rewrite each other's files; QNX unchanged | +20 lines | done; QEMU: carplay → root → carplay |
+| BMW navigation watch | the HMI plugin's `SEEN` (0.4.0) | `src/svc/navwatch.c`: `libdbus-1.so.3` by dlopen, private connection to `unix:path=/tmp/session_bus_socket`, `getGuidanceActiveAttribute` every 1 s without blocking, answer → `$CHS_SHM_DIR/clusterhud-ric-factory` ("route" / "0"); someip-ric already reads that file, most-hudterm now too (factory sign 4, every build). Switch `navwatch_off` | 280 lines | done; `tests/navwatch` (stand-in libdbus), `tests/most` t_nav_flag; QEMU: on the unit's session bus as `carplay` (no EB navigation running there) |
 | Installer stop | pid file in `/dev/shmem`, check `/bin/cat`, SIGTERM | the same in `/dev/shm`; proven | 0 | proven |
 
-Import list of the EntryNav2 service (all resolved in the unit's glibc 2.15): `__errno_location _exit clock_gettime close dlopen
-dlsym fcntl free getenv getpid kill lseek malloc memcmp memcpy memmove memset mkdir open read rename signal snprintf strcmp unlink
-usleep vsnprintf write`. The client adds `calloc chmod execle fork setsid waitpid`.
+Import list of the EntryNav2 service (all resolved in the unit's glibc 2.15): `__errno_location _exit chmod clock_gettime close
+dlopen dlsym fcntl free getenv getpid kill lseek malloc memcmp memcpy memmove memset mkdir open read rename signal snprintf strcmp
+unlink usleep vsnprintf write`; libvmostclient and libdbus are loaded with dlopen. The client adds `calloc chmod execle fork setsid waitpid`.
 
 ## 4. The client side: where directions come from
 
@@ -152,7 +159,7 @@ changed (`snapshot=on`): a second initrd archive copies the libraries and two on
 
 Proven:
 
-1. `build_linux.sh`: client, service (with `most-hudterm` over vMOST and `someip-ric`) and the test tool link against the unit's
+1. `build_entrynav2.sh` (then `build_linux.sh`): client, service (with `most-hudterm` over vMOST and `someip-ric`) and the test tool link against the unit's
    glibc 2.15 with every symbol resolved.
 2. A client (`tools/target/chs_tool.c`, `CHS_TOOL=caps`, preloaded into `/bin/cat`) running **as `carplay` with CARPLAY's
    `LD_LIBRARY_PATH` and `KillMode=none`** found no service and **started it**: process `cat`, uid/gid 1081/1108, parent 1
@@ -171,24 +178,45 @@ shadow client, latency), whether the IPU accepts a second client's 0x82 calls wh
 limits through vmostd, SOME/IP to a real DKOMBI2, CARPLAY with a preload (Cinemo is not started in this image), the update-layer
 start.
 
+Second run, after the service was finished (`docs/entrynav2/qemu-run-2026-12-09-service.txt`; `/opt/app/cisu` on a tmpfs as the
+car's own rw partition, its `prefs/ state/ users/` made 0777 as an installer will):
+
+7. The service as `carplay`, then as root (an HMI plugin's), then as `carplay` again: each rewrote the others' files in `/dev/shm`
+   and `state/` (all 0666), no "cannot write".
+8. `vmostOwnAddrGet` gave the node address 0x0100; the link reported "vMOST link up, device 0100".
+9. The D-Bus watcher connected **as `carplay`** to the unit's own session bus (`unix:path=/tmp/session_bus_socket`) and registered;
+   EB navigation does not run in this image, so the answer stayed "not known" and no flag was written (as designed: nothing is
+   claimed for BMW without an answer).
+10. Another local vMOST client (`vmostctl --inject`) sending on 82/00 reached the IPU, and our 82/00 shadow got **no copy** of it
+   (trace `CHS_VMOST_TRACE`): the factory sign comes from D-Bus, not from MOST copies.
+
 ## 6. Port plan
 
 Effort is agent days; car sessions are separate.
 
-| # | Step | Effort | Depends |
+| # | Step | Effort | State |
 |---|---|---|---|
-| 1 | Make the Linux target real: `build.sh TARGET=entrynav2` (from `build_linux.sh`), the rootfs copy as the link sysroot (never in git; a checked list of exports as the fallback in CI, as `VERIFIED_IMPORTS`), check every `[A]` constant against a call in the unit's own binaries, rename `main_qnx.c` to `main_preload.c` | 1 | — |
-| 2 | Home and data split: binaries in `/opt/app/cisu/clusterhud`, writable `prefs/ state/ users/` owned by `carplay` (or `CHS_DATA` in `/var/local/data/clusterhud`); log to `/dev/shm`. `CHS_HOME_DEFAULT` already in the port header | 0.5 | 1 |
-| 3 | `link_vmost.c` to product quality: host tests against a fake `libvmostclient` + fake vmostd socket (the pattern `link_udp.c` has with HMIEmu), registry answer parsing, own address (`vmostOwnAddrGet`), a lost vmostd (the library's `connected`, no second disconnect), factory signs from the shadow copies of 82/00 (feeds `factory.c` `observe()`, no HMI plugin) | 2–3 | 1 |
-| 4 | `someip-ric` on EntryNav2: guidance port from the cluster's SD offers (read-only; `AF_PACKET` needs `CAP_NET_RAW`, which CARPLAY's bounding set has but `carplay` may not hold — else try 30502, then 32502), D-Bus guidance state of EB navigation as a factory sign | 1–2 | 1 |
-| 5 | CarPlay client: a preload for CARPLAY written from our own disassembly of Cinemo (interpose `CinemoCreateIAP` / the metapool to add the RGD component, `ICinemoIAP_StartRouteGuidanceUpdates`, the `CinemoIAPRouteGuidanceUpdate` / `ManeuverUpdate` structs), feeding `chs_guidance` and, for MOST units, a drawing from `src/draw`; a boot-crash counter so a bad version can never loop CARPLAY | 4–6 | 1, 2 |
-| 6 | Install for EntryNav2: SSH install/uninstall/status, files on `/opt/app/cisu`, CARPLAY wrapper in `UpdateLayer1` (with a check that no other layer is in use), rollback; version rule of ARCHITECTURE "Installing the service" | 2 | 5 |
-| 7 | Car session A (MOST, e.g. #43's F54): vmostd answers, factory copies, type 4/1/0 on this path, HUD fields of the F54 profile, coexistence with EB navigation | car | 3, 5, 6 |
-| 8 | Car session B (Ethernet, e.g. #19's G20 or a G21): SD port, guidance session, factory take-over | car | 4, 5, 6 |
-| 9 | Optional: settings menu as an RHMI plugin in `/opt/hmi/data/ro/Plugins` (proven loadable by Jiraiya's EntryAad; needs `/` remounted at install) | 3–5 | 6 |
+| 1 | Linux target: `TARGET=entrynav2 ./build.sh`, the unit's libraries as link check (verified import list without them), `main_preload.c` | 1 | **done** |
+| 2 | Home and data: `/opt/app/cisu/clusterhud`, files and folders shared between the users that may start the service | 0.5 | **done** |
+| 3 | vMOST link to product quality: host tests with a stand-in library, registry, own address, lost vmostd, trace | 2–3 | **done** (car checks in 7) |
+| 4 | SOME/IP: port candidates 30502 / 32502 (every build); BMW navigation's guidance state over D-Bus as the factory flag (both back ends) | 1–2 | **done**; reading the SD offers themselves left out (needs `CAP_NET_RAW`) |
+| 5 | CarPlay client: a preload for CARPLAY written from our own disassembly of Cinemo (interpose `CinemoCreateIAP` / the metapool to add the RGD component, `ICinemoIAP_StartRouteGuidanceUpdates`, the `CinemoIAPRouteGuidanceUpdate` / `ManeuverUpdate` structs), feeding `chs_guidance` and, for MOST units, a drawing from `src/draw`; a boot-crash counter so a bad version can never loop CARPLAY | 4–6 | open (left out on purpose) |
+| 6 | An app's installer for EntryNav2 (below): files on `/opt/app/cisu`, CARPLAY wrapper in `UpdateLayer1`, rollback; version rule of ARCHITECTURE "Installing the service" | 2 | open, with 5 |
+| 7 | Car session A (MOST, e.g. #43's F54): vmostd answers, type 4/1/0 on this path, HUD fields of the F54 profile, EB navigation's D-Bus state while it guides | car | open |
+| 8 | Car session B (Ethernet, e.g. #19's G20 or a G21): which port stands, guidance session, factory take-over | car | open |
+| 9 | Optional: settings menu as an RHMI plugin in `/opt/hmi/data/ro/Plugins` (proven loadable by Jiraiya's EntryAad; needs `/` remounted at install) | 3–5 | open |
 | — | Not planned: picture-in-picture (QNX Screen → Wayland/IVI LayerManager; no known video sink on entry clusters), CarPlay cluster map (not in 002_079) | — | — |
 
-About two weeks of work before the first car session; steps 3, 4 and 5 can run in parallel after 1.
+### Installing the service on EntryNav2 (for an app's installer)
+
+ARCHITECTURE "Installing the service" holds, with these places and modes (the service runs as the user of whichever app starts it):
+
+- `$CLUSTERHUD_HOME` = `/opt/app/cisu/clusterhud` (persistent, exec; `/var/local` is noexec): `libclusterhud-svc.so`, `version`
+  from `plugin/entrynav2/`, root-owned, readable by all.
+- `prefs/`, `state/`, `users/` mode **0777** (`chmod` after `mkdir`): a service started by `carplay` must write there.
+- The client in an app process needs `LD_LIBRARY_PATH` to include `/usr/local/lib` (CARPLAY's has it) for the vMOST library; the
+  spawn passes the app's own on. `CLUSTERHUD_HOME` only when it is not the default.
+- Stop: pid in `/dev/shm/clusterhud-pid`, check the process is `cat`, SIGTERM (proven in QEMU).
 
 ## 7. Open questions that need a car
 
@@ -196,10 +224,11 @@ About two weeks of work before the first car session; steps 3, 4 and 5 can run i
    available to the testers?
 2. Does vmostd deliver the cluster's answers (ResultAck / ErrorAck of 82/00, registry status) to a second client that registered
    a shadow, and does the IPU route our 0x82 calls while EB navigation's proxy is attached?
-3. Do copies of EB navigation's 82/00 calls really reach our shadow (factory detection without the HMI plugin)?
+3. Does EB navigation's `getGuidanceActiveAttribute` follow its HUD guidance (true while it draws, false when CarPlay took the
+   turns)? Do copies of its 82/00 calls come back from the bus at all (not on the head unit itself: QEMU)?
 4. The packetizer through vmostd: one flush per picture, 1000-byte bundles, the 400-byte single-function limit, C05 bitmaps.
 5. Which transmission the F54 HUD needs on this path (on NBT Evo it refused type 4 and drew with type 1, 2026-12-09).
-6. G-series: the guidance port per car (30502 / 32502), whether `carplay` may read the SD offers, the factory session handle.
+6. G-series: which port candidate stands per car (30502 / 32502 / another: switch `ric_ports`), the factory session handle.
 7. CARPLAY with our preload: Cinemo's vtable and struct offsets in the car's CARPLAY version (Jiraiya cites CARPLAY software
    202111011321, newer than 002_079's), wired and wireless, stability over 75 s watchdog cycles.
 8. The update-layer start on a MINI (nivanikov proved it on a G21): is `UpdateLayer1` free, and does a BMW update remove it?

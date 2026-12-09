@@ -1,4 +1,4 @@
-/* core.h - entry points of the service core, for main_host.c, main_qnx.c and
+/* core.h - entry points of the service core, for main_host.c, main_preload.c and
  * tests. Everything else in src/svc is internal (svc.h). */
 #ifndef CHS_CORE_H
 #define CHS_CORE_H

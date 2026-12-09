@@ -9,6 +9,9 @@
 # ld.lld, llvm-objdump; LLVM=<prefix>). Nothing is installed by this script.
 set -e
 cd "$(dirname "$0")"
+# EntryNav2 / Entry Evo (Linux): its own script, same rules (docs/ENTRYNAV2.md)
+[ "${TARGET:-nbtevo}" = entrynav2 ] && exec ./build_entrynav2.sh "$@"
+[ "${TARGET:-nbtevo}" = nbtevo ] || { echo "build.sh: TARGET is nbtevo (default) or entrynav2" >&2; exit 1; }
 OUT=plugin
 B=out/target
 die() { echo "build.sh: $*" >&2; exit 1; }

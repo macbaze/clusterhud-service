@@ -14,7 +14,7 @@ FLAGS="-std=c99 -Wall -Wextra -Werror -DCHS_HOST $INC"
 CORE=""
 for f in src/svc/*.c; do
   case "$f" in
-    */main_qnx.c|*/main_host.c|*/arbiter.c) ;;
+    */main_preload.c|*/main_host.c|*/arbiter.c) ;;
     *) CORE="$CORE $f" ;;
   esac
 done

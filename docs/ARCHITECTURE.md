@@ -28,14 +28,14 @@ drawings, bitmaps, video ─────────────► │        �
 |---|---|---|
 | Client library `libclusterhud.so`, also `clusterhud_client.c` to compile in | `src/client` | C99, no threads, no blocking, no heap after `chs_open` |
 | Wire structs | `src/proto` | shared by client and service |
-| Service core | `src/svc` | `ipc.c`, `sessions.c`, `arbiter.c`, `prefs.c`, `state.c`, `core.c`, `main_host.c`, `main_qnx.c` |
+| Service core | `src/svc` | `ipc.c`, `sessions.c`, `arbiter.c`, `prefs.c`, `state.c`, `core.c`, `main_host.c`, `main_preload.c` |
 | Fitting | `src/render` | makes an app's drawing or picture acceptable to the unit (clip, point limits, text coding, compression); invents no picture |
 | Drawing helper `libclusterhud-draw.a` | `src/draw`, `include/clusterhud_draw.h` | optional, linked into the **app**: standard arrows, lanes and gauges as a `chs_drawing` |
 | Back ends | `src/backend/<name>` | one per transport, interface in `backend.h` |
 | Profiles | `src/profile` | data per family, from `FAMILIES.md` |
 | Maneuver tables | `src/maneuver` | iAP2 and Android Auto types → neutral maneuver |
 
-The service is `libclusterhud-svc.so`, run on the unit as `LD_PRELOAD=libclusterhud-svc.so /bin/cat` (its constructor runs the service and never returns), the pattern already used for helpers on these units. On a computer it is the plain executable `clusterhud-svc`.
+The service is `libclusterhud-svc.so`, run on the unit as `LD_PRELOAD=libclusterhud-svc.so /bin/cat` (its constructor runs the service and never returns, `main_preload.c`), the pattern already used for helpers on these units; the same on EntryNav2 (Linux), where the client starts it with a double fork instead of `spawnle` (docs/ENTRYNAV2.md). On a computer it is the plain executable `clusterhud-svc`.
 
 ## Starting and stopping
 
@@ -206,7 +206,7 @@ A display may be served by two back ends at once (MOST guidance and SOME/IP pict
 
 ### most-hudterm
 
-MOST FBlock 0x82 HUDTerminal through the head unit's DSI library. Handles are learnt from BMW's navigation set-up answers and kept on disk; the family is detected from the registry, picture sizes and the handles seen.
+MOST FBlock 0x82 HUDTerminal through the head unit's DSI library (NBT Evo, `link_dsi.c`) or its vMOST client library (EntryNav2, `link_vmost.c`). Handles are learnt from BMW's navigation set-up answers and kept on disk; the family is detected from the registry, picture sizes and the handles seen.
 
 - **Transmission type 4 is the default** on every MOST profile (calls batched in function 0x300 over MOST High). When a batch is refused or unanswered the terminal tries type 2 (one MOST High message a call; the F54 refused type 4 and drew with MOST High, 2026-12-09); when a type 2 call is refused or unanswered for 3 s, type 0 on the control channel, ack-paced – decided once per terminal and kept with the handle map. Exceptions are profile data (6WB, MINI digital: bitmaps do not ride in a batch and go as type 2). Limits reported to apps follow the type in use.
 - **A picture (C05) never goes as type 0**, the control channel, in any case: not with `most_tx 0`, not after a fallback to type 0, not with a kept type 0, not as a small picture, not from a tester's raw call. It goes as type 2 in MOST High segments, or as a record of a type 4 batch where the terminal is on type 4 and the family takes C05 in a batch (the MINI F5x HUD; switch `bmp_tx 4`). The rule is in one place, `term.c` `term_c05_tx()`, applied by `most_send()`, the one function through which the back end's messages reach the link, whatever type a caller asked for. On a terminal on type 0 the first picture on type 2 is on probation: answered, pictures go as type 2 from then on; refused or unanswered for 3 s (or type 2 failed already in the fallback above) no picture goes on that terminal until the service starts again: nothing is sent (a C05 that reaches `most_send()` then is refused there and logged), `chs_bitmap_probe` says unsupported, the bitmap kind leaves `available` in caps and area info, a new picture is answered `CHS_E_UNSUPPORTED` (logged), and the core is told (probe and caps changed). The other calls (polygons, texts, visibility, ImageGetSize) keep type 0. MINI digital takes no type 0 at all: there the terminal is unavailable and tried again.
@@ -219,6 +219,7 @@ MOST FBlock 0x82 HUDTerminal through the head unit's DSI library. Handles are le
 - Picture-buffer size (`detect.c` `measure_*`, 0.5.9): a series of up to 5 ImageGetSize asks. The first holds drawing for up to
   2 s; when unanswered, the box stays the profile's for now and the next asks go 1, 2, 5 and 10 s later without holding anything.
   A usable late answer is taken until the buffer changes (other handles, the terminal at another device: a new series).
+- Factory detection: another client's picture calls (four within 3 s → yield 5 s), cover logic for warnings, HUDSelection bit 0x4000, and the flag file `clusterhud-ric-factory` (BMW's navigation guides; written on EntryNav2 by the service's own D-Bus watch, `src/svc/navwatch.c`).
 - Over DSI the service's own client sees none of those signs (it gets only what is addressed to it; MINI F54, 2026-12-09). The HMI plugin, whose client sees all HUD traffic, forwards them as `SEEN` datagrams (`PROTOCOL.md`, "Factory signs"); the back end takes them through the same path as its own link's messages (`term.c` `observe()`), answers to its own calls excepted, until its own link delivers another client's call itself. What the HMI sees of another client is the cluster's answers to it (never the calls, in every car log), so a forwarded ResultAck of a drawing function to another device counts as that client's call.
 
 ### someip-ric

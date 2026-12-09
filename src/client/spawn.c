@@ -106,7 +106,7 @@ int chs_spawn_service(void)
  * (MINI F54) iDriveDeck's ShiftDeck worker lost its own gateway lease socket and HSFZ connection to the service it started.
  * spawn() with a map of three descriptors (all /dev/null) gives the child only those, as iDriveDeck's plugin starts its
  * workers; signals as there: the defaults, nothing blocked. The child is ours now: chs_spawn_reap() collects it once it ends. /bin/cat is only a host process: the preload's
- * constructor runs the service and ends the process (src/svc/main_qnx.c). Static buffers: no heap. The directory goes into
+ * constructor runs the service and ends the process (src/svc/main_qnx.c or src/svc/main_preload.c for entrynav2). Static buffers: no heap. The directory goes into
  * the script in single quotes, so a quote in it is refused (the default is used).
  *
  * The environment: the app's own values of the names below, never all of it (the app's LD_PRELOAD must not reach the service).

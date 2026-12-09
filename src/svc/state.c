@@ -72,8 +72,9 @@ void state_write(const struct chs_caps *caps, uint32_t epoch)
    * with `size` (the first four bytes) at 0, and `size` is set last by rewriting offset 0: a reader that finds the file empty or
    * `size` 0 reads again. The only seek is to offset 0. */
   g_last_n = 0; /* until it is complete, the next pass writes it again */
-  fd = open(g_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  fd = open(g_path, O_WRONLY | O_CREAT | O_TRUNC, CHS_FILE_MODE);
   if (fd < 0) return;
+  chs_shared(g_path, CHS_FILE_MODE);
   {
     uint32_t zero = 0, size = (uint32_t)caps->size;
     memcpy(buf, &zero, 4);

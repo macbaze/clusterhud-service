@@ -243,8 +243,9 @@ static void marker_write(struct ric_ctx *r)
   n = snprintf(line, sizeof line, "ric %u.%u.%u.%u %u %u\n", (unsigned)(r->ip >> 24), (unsigned)((r->ip >> 16) & 255u),
                (unsigned)((r->ip >> 8) & 255u), (unsigned)(r->ip & 255u), (unsigned)r->port, (unsigned)r->handle);
   if (n <= 0 || n >= (int)sizeof line) return;
-  fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, CHS_FILE_MODE);
   if (fd < 0) return;
+  chs_shared(p, CHS_FILE_MODE);
   if (write(fd, line, (size_t)n) != n) { /* nothing to do: the marker is a help, not a must */ }
   close(fd);
   r->marker_written = 1;

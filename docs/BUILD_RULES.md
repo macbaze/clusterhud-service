@@ -38,6 +38,22 @@ Everything that goes to the unit follows these rules:
 
 The host build defines `CHS_HOST`. Code under `#ifdef CHS_HOST` may use the normal C library freely (tests, tools).
 
+## Target build (EntryNav2 / Entry Evo)
+
+Linux 3.12, Ubuntu EGLIBC 2.15, ARMv7 **hard-float** (docs/ENTRYNAV2.md). `TARGET=entrynav2 ./build.sh` runs `build_entrynav2.sh`:
+
+```
+clang -target armv7-unknown-linux-gnueabihf -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard -ffreestanding -fPIC -Os
+      -mno-unaligned-access -fno-exceptions -fno-rtti -nostdlib -DCHS_LINUX
+ld.lld -shared   against the unit's libc.so.6 libdl.so.2 librt.so.1 (-z defs), or stand-ins + a verified import list
+```
+
+The rules above hold unchanged (no system headers, no floating point, no division by a variable); `chs_port.h` has a
+`CHS_LINUX` section with the glibc numbers. Differences that matter: `dlopen` is in `libdl.so.2` and `clock_gettime` in
+`librt.so.1` (glibc 2.15), the sockets are in `libc.so.6`, errno is `__errno_location()`, files the service or the client create are
+0666 / 0777 (`CHS_FILE_MODE`, `CHS_DIR_MODE`, `chs_shared()`), because the service may run as root or as `carplay`. Output:
+`plugin/entrynav2/`. QEMU check on the unit's own image: `tools/linux/qemu/run_proof.sh`.
+
 ## Layout and ownership
 
 Each package writes only inside its own directories (`SOURCES.md` lists them). The `Makefile` compiles by directory wildcards, so adding a file needs no edit outside the package.

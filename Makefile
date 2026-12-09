@@ -52,7 +52,7 @@ cpp_in = $(wildcard $(1)/*.cpp)
 
 # service: core (not the QNX main) + backends list + null + real back ends asked for + profiles + maneuvers + fitting (src/render).
 # The service never links src/draw: that is the app-side helper library (include/clusterhud_draw.h).
-SVC_C := $(filter-out $(SRC_SVC)/main_qnx.c,$(call c_in,$(SRC_SVC))) \
+SVC_C := $(filter-out $(SRC_SVC)/main_preload.c,$(call c_in,$(SRC_SVC))) \
          src/backend/backends_host.c $(call c_in,$(SRC_NULL)) \
          $(call c_in,$(SRC_PROFILE)) $(call c_in,$(SRC_MAN)) $(call c_in,$(SRC_RENDER)) \
          $(foreach w,$(WITH),$(call c_in,$(BE_$(w))))

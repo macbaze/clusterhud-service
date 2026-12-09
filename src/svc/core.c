@@ -5,6 +5,7 @@
  * arbiter says now and what was drawn last time goes to the back ends.
  */
 #include "svc.h"
+#include "navwatch.h"
 #include "../render/render.h"
 #include "compose.h"
 
@@ -1314,7 +1315,8 @@ static void pidfile_write(void)
   chs_scat(C.pidfile, "/clusterhud-pid", sizeof C.pidfile);
   n = chs_dec(num, (uint32_t)getpid());
   num[n++] = '\n';
-  fd = open(C.pidfile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  fd = open(C.pidfile, O_WRONLY | O_CREAT | O_TRUNC, CHS_FILE_MODE);
+  if (fd >= 0) chs_shared(C.pidfile, CHS_FILE_MODE);
   if (fd < 0 || write(fd, num, n) != (long)n) {
     chs_log(0, "core: cannot write %s", C.pidfile);
     if (fd >= 0) close(fd);
@@ -1383,6 +1385,7 @@ int chs_core_init(void)
   prefs_load(&C.aenv, g_sess, &C.pf);
   svc_log_level = C.pf.log;
   C.prefs_at = svc_now();
+  navwatch_start(shm); /* BMW navigation guiding, where the unit can be asked (EntryNav2): the factory flag file */
   for (i = 0; chs_backends[i] && C.nbe < SVC_MAX_BACKENDS; i++) {
     void *ctx = 0;
     if (chs_backends[i]->open(&C.env, &ctx) == 0) {
@@ -1448,6 +1451,7 @@ void chs_core_step(int timeout_ms)
   sess_housekeeping(now);
   if (ipc_woken() || chs_since(now, C.last_tick) >= (int32_t)SVC_TICK_MS) {
     C.last_tick = now;
+    navwatch_step(now);
     for (i = 0; i < C.nbe; i++) C.be[i]->tick(C.ctx[i]);
   }
   if (C.dirty & CHS_CHG_PROBE) {
@@ -1490,6 +1494,7 @@ void chs_core_shutdown(void)
     if (C.touched & (1u << i)) C.be[i]->tick(C.ctx[i]);
     C.be[i]->close(C.ctx[i]);
   }
+  navwatch_stop();
   chs_log(1, "core: down");
   if (g_h264) chs_h264_close(g_h264);
   g_h264 = 0;

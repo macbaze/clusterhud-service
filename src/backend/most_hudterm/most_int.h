@@ -316,6 +316,10 @@ struct most_ctx {
   struct chs_env env;
   struct most_link *link;
   char home[160];
+  /* factory sign 4: the flag file "BMW navigation guides" (factory.c, svc/navwatch.h) */
+  char nav_path[CHS_SHM_PATH_MAX];
+  uint8_t nav_bits;
+  uint32_t nav_read_ms;
 
   const struct chs_profile *prof;
   struct chs_profile gen;           /* the generic profile with measured figures */

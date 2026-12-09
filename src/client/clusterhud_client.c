@@ -784,9 +784,9 @@ static int shm_put(struct chs *c, uint8_t d, uint8_t a, int drawing, const uint8
   int fd, fresh = 1;
 
   shm_path(c, d, a, drawing, path, sizeof path);
-  fd = open(path, O_RDWR | O_CREAT, 0644);
+  fd = open(path, O_RDWR | O_CREAT, CHS_FILE_MODE);
   if (fd < 0) return CHS_E_NOSVC;
-  chmod(path, 0644); /* the umask may have cut it; the service may run as another user */
+  chmod(path, CHS_FILE_MODE); /* the umask may have cut it; the service may run as another user (EntryNav2: 0666, it writes too) */
   if (read(fd, &h, sizeof h) == (ssize_t)sizeof h && h.magic == CHS_MAGIC) fresh = 0;
   if (fresh) { /* a new file (or one that is not ours): header first, the position is then right behind it */
     h.magic = CHS_MAGIC; h.frame = 0; h.bytes = 0; h.taken = 0;

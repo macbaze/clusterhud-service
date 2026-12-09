@@ -13,10 +13,10 @@ void prefs_init(void)
   char home[128];
   const char *e = getenv("CLUSTERHUD_HOME");
   chs_scopy(home, e && e[0] ? e : DEFAULT_HOME, sizeof home);
-  mkdir(home, 0755);
+  mkdir(home, CHS_DIR_MODE);
   chs_scopy(g_dir, home, sizeof g_dir);
   chs_scat(g_dir, "/prefs", sizeof g_dir);
-  mkdir(g_dir, 0755);
+  if (mkdir(g_dir, CHS_DIR_MODE) == 0) chs_shared(g_dir, CHS_DIR_MODE); /* other users write keys here (tmp + rename) */
 }
 
 int prefs_key_ok(const char *key)
@@ -69,8 +69,9 @@ int prefs_set(const char *key, const char *value)
     return 0;
   }
   path_of(t, sizeof t, key, ".tmp-"); /* '.' cannot be in a key: no clash */
-  fd = open(t, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  fd = open(t, O_WRONLY | O_CREAT | O_TRUNC, CHS_FILE_MODE);
   if (fd < 0) return CHS_E_NOT_ALLOWED;
+  chs_shared(t, CHS_FILE_MODE);
   n = chs_slen(value);
   if (write(fd, value, n) != (long)n) {
     close(fd);

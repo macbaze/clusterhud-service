@@ -2,6 +2,7 @@ out/
 plugin/*.so
 plugin/clusterhud.version
 plugin/*.a
+plugin/entrynav2/
 __pycache__/
 # emulator pictures, logs and captures stay on the machine that made them (they show vendor firmware output)
 tests/**/*.png

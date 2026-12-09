@@ -2,7 +2,7 @@
 # The QEMU proof of docs/ENTRYNAV2.md: the unit's own root file system (3bb8 002_079_004) booted on QEMU virt with a Debian armmp
 # kernel, as the Entry Evo session of 2026-11-30 set it up (files outside any repository, see docs/ENTRYNAV2.md "QEMU proof").
 # The root image is never written (snapshot=on): a second initrd archive copies out/linux/*.so and the proof units into the root
-# before switch_root. Run ./build_linux.sh first (MOST=1 for the vMOST step). Output: $WORK/boot.log, $WORK/fado.log.
+# before switch_root. Run ./build_entrynav2.sh first. Output: $WORK/boot.log, $WORK/fado.log.
 #   EMU=<dir with vmlinuz, initrd.cpio.gz, root.img, src/fado.py>  WORK=<scratch dir>  tools/linux/qemu/run_proof.sh
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -10,7 +10,7 @@ REPO=$(cd "$HERE/../../.." && pwd)
 EMU=${EMU:-$HOME/.hmiemu-old/c05-work/entryevo/emu}
 WORK=${WORK:?set WORK to a scratch directory}
 mkdir -p "$WORK"
-python3 -I - "$HERE" "$REPO/out/linux" "$EMU" "$WORK" <<'EOF'
+python3 -I - "$HERE" "$REPO/plugin/entrynav2" "$EMU" "$WORK" <<'EOF'
 import gzip, os, sys
 here, libs, emu, work = sys.argv[1:5]
 files = [(f, open(os.path.join(libs, f), 'rb').read()) for f in ('libclusterhud-svc.so', 'libclusterhud.so', 'libchs-tool.so')]

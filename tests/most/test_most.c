@@ -4045,6 +4045,58 @@ static void t_hud_box(void)
   close_be();
 }
 
+/* Factory sign 4: the flag file "BMW navigation guides" (svc/navwatch.c writes it on EntryNav2) */
+static void nav_file(const char *content)
+{
+  char p[300];
+  FILE *f;
+  snprintf(p, sizeof p, "%s/clusterhud-ric-factory", g_home);
+  if (!content) { unlink(p); return; }
+  f = fopen(p, "w");
+  fputs(content, f);
+  fclose(f);
+}
+
+static void t_nav_flag(void)
+{
+  struct chs_guidance g = guid(CHS_MAN_TURN, CHS_DIR_RIGHT, 250, "Ringstrasse", 1);
+  unsigned before;
+  wipe();
+  setenv("CHS_SHM_DIR", g_home, 1);
+  nav_file(0);
+  set_pref("family", "mini-f5x-hud");
+  set_pref("most_tx", "0");
+  cluster(0x0101, 0);
+  CHECK(open_be() == 0);
+  run(100);
+  show(CHS_DISPLAY_HUD, &g);
+  run(1000);
+  CHECK(B->factory_active(C, CHS_DISPLAY_HUD) == 0);
+  /* BMW's navigation starts guiding: the HUD is its own within the next reads, nothing more of ours goes out */
+  g_chg = 0;
+  nav_file("route\n");
+  run(400);
+  CHECK(B->factory_active(C, CHS_DISPLAY_HUD) == 1 && (g_chg & CHS_CHG_FACTORY));
+  before = F->calls;
+  g.distance_m = 200;
+  show(CHS_DISPLAY_HUD, &g);
+  run(1000);
+  CHECK(F->calls == before);
+  /* it ends: released */
+  g_chg = 0;
+  nav_file("0\n");
+  run(400);
+  CHECK(B->factory_active(C, CHS_DISPLAY_HUD) == 0 && (g_chg & CHS_CHG_FACTORY));
+  /* "cluster" holds only the cluster */
+  nav_file("cluster\n");
+  run(400);
+  CHECK(B->factory_active(C, CHS_DISPLAY_HUD) == 0);
+  nav_file(0);
+  run(400);
+  close_be();
+  unsetenv("CHS_SHM_DIR");
+}
+
 int main(void)
 {
   const char *h = getenv("CLUSTERHUD_HOME");
@@ -4081,6 +4133,7 @@ int main(void)
   T(t_factory_redraw);
   T(t_factory_seen);
   T(t_sel_poll);
+  T(t_nav_flag);
   T(t_bitmap);
   T(t_bitmap_seg_max);
   T(t_bitmap_colours);

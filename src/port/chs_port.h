@@ -87,6 +87,9 @@ typedef int (*chs_getpeername_fn)(int, void *, unsigned *);
 
 #define CHS_SHM_DEFAULT  "/dev/shmem" /* unchanged on a computer: tests and tools set CHS_SHM_DIR */
 #define CHS_HOME_DEFAULT "/var/opt/hmi/data/rw/clusterhud"
+#define CHS_FILE_MODE 0644
+#define CHS_DIR_MODE  0755
+static inline void chs_shared(const char *path, unsigned mode) { (void)path; (void)mode; }
 
 #elif defined(CHS_LINUX) /* ---- EntryNav2 / Entry Evo: Linux 3.12, Ubuntu EGLIBC 2.15, ARMv7 hard-float ----------- */
 
@@ -118,7 +121,7 @@ extern void _exit(int);
 extern void (*signal(int, void (*)(int)))(int);
 #define SIGPIPE 13                      /* [A] */
 #define SIG_IGN ((void (*)(int))1)      /* [A] */
-#define SIGTERM 15                      /* [A] */
+#define SIGTERM 15                      /* [Q] the installer's stop ended the service */
 extern int snprintf(char *, size_t, const char *, ...);
 extern int vsnprintf(char *, size_t, const char *, va_list);
 extern int usleep(unsigned);
@@ -134,12 +137,12 @@ extern int chmod(const char *, unsigned);
 extern long lseek(int, long, int);  /* 32-bit off_t: the unit's glibc without _FILE_OFFSET_BITS=64 */
 static inline long chs_lseek(int fd, long off, int whence) { return lseek(fd, off, whence); }
 
-#define O_RDONLY   0       /* [A] */
-#define O_WRONLY   1       /* [A] */
+#define O_RDONLY   0       /* [Q] */
+#define O_WRONLY   1       /* [Q] */
 #define O_RDWR     2       /* [A] */
-#define O_CREAT    0x40    /* [A] 0100 octal */
-#define O_TRUNC    0x200   /* [A] 01000 octal */
-#define O_APPEND   0x400   /* [A] 02000 octal */
+#define O_CREAT    0x40    /* [Q] 0100 octal: pid, state, log and state/ files made */
+#define O_TRUNC    0x200   /* [Q] 01000 octal */
+#define O_APPEND   0x400   /* [Q] 02000 octal: the log */
 #define O_NONBLOCK 0x800   /* [Q] 04000 octal */
 #define SEEK_SET   0
 #define SEEK_END   2
@@ -207,6 +210,13 @@ static inline void chs_sa_get(const struct chs_sockaddr_in *sa, uint32_t *ip_hos
  * so the service library cannot be preloaded from there; /opt/app/cisu (mmcblk0p6) is persistent and executable. */
 #define CHS_SHM_DEFAULT  "/dev/shm"
 #define CHS_HOME_DEFAULT "/opt/app/cisu/clusterhud"
+/* Services run under their own users here (CARPLAY as carplay, uid 1081; HmiMain3D as root), and the service runs as the user of
+ * the app that started it: a later service started by another app must be able to rewrite its files and folders. So what the
+ * service and the client create is shared (the umask, 002 for CARPLAY and 022 for root, would cut the mode: chs_shared() sets it
+ * after creation). /dev/shm is sticky: a file can be rewritten by another user, not removed or renamed over. */
+#define CHS_FILE_MODE 0666
+#define CHS_DIR_MODE  0777
+static inline void chs_shared(const char *path, unsigned mode) { chmod(path, mode); }
 
 #else /* ---- the head unit ------------------------------------------------------------------------------------------ */
 
@@ -366,6 +376,9 @@ static inline void chs_sa_get(const struct chs_sockaddr_in *sa, uint32_t *ip_hos
 
 #define CHS_SHM_DEFAULT  "/dev/shmem"
 #define CHS_HOME_DEFAULT "/var/opt/hmi/data/rw/clusterhud"
+#define CHS_FILE_MODE 0644
+#define CHS_DIR_MODE  0755
+static inline void chs_shared(const char *path, unsigned mode) { (void)path; (void)mode; }
 
 #endif /* CHS_HOST */
 

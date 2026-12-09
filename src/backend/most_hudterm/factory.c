@@ -13,6 +13,10 @@
  *     HUD: the directions left the HUD after a check-control warning and did not come back until a restart). When the bit goes off
  *     under our picture the display is BMW's for 5 s, then released once (the core draws again), then 10 s, then 20 s; after the
  *     third release it is left as it is. The bit coming back ends it.
+ *  4. The flag file $CHS_SHM_DIR/clusterhud-ric-factory ("route" / "both" / "1": both displays, "cluster", "hud", "0" or absent:
+ *     none; read every 250 ms), written by whoever can tell that BMW's navigation guides: the service's own D-Bus watcher on
+ *     EntryNav2 (svc/navwatch.c: EB navigation draws its own HUD guidance while it guides, and over vMOST our client never sees
+ *     its calls, QEMU 2026-12-09), or another process on NBT Evo. The same file and words as someip-ric (ric_factory.h).
  *
  * bmw-6wb (PirouetteFlip's findings, seen in one F33 LCI with a 6WB cluster and a windscreen HUD):
  *  - A speed camera warning on the HUD (82/02) is texts 0x1a / 0x1c / 0x1b, the bar 0x35 (PotentiometerSetValue ending 00; ours
@@ -151,6 +155,49 @@ void factory_on_hudsel(struct most_ctx *c, struct most_term *t, uint16_t v)
   }
 }
 
+static int has_word(const char *s, unsigned n, const char *w)
+{
+  unsigned i, k;
+  for (i = 0; i < n; i++) {
+    for (k = 0; w[k] && i + k < n && s[i + k] == w[k]; k++) {}
+    if (!w[k]) return 1;
+  }
+  return 0;
+}
+
+/* sign 4: read the flag file (at most every 250 ms) into c->nav_bits */
+static void nav_flag(struct most_ctx *c)
+{
+  uint32_t now = most_now(c);
+  char b[32];
+  long r;
+  int fd;
+  uint8_t bits = 0;
+  if (c->nav_read_ms && chs_since(now, c->nav_read_ms) < 250) return;
+  c->nav_read_ms = now | 1u;
+  if (!c->nav_path[0]) {
+    const char *d = getenv("CHS_SHM_DIR");
+    chs_scopy(c->nav_path, d && *d ? d : CHS_SHM_DEFAULT, sizeof c->nav_path);
+    chs_scat(c->nav_path, "/clusterhud-ric-factory", sizeof c->nav_path);
+  }
+  fd = open(c->nav_path, O_RDONLY);
+  if (fd >= 0) {
+    r = (long)read(fd, b, sizeof b);
+    close(fd);
+    if (r > 0) {
+      unsigned n = (unsigned)r;
+      if (has_word(b, n, "both") || has_word(b, n, "route") || has_word(b, n, "1"))
+        bits = (uint8_t)((1u << CHS_DISPLAY_CLUSTER) | (1u << CHS_DISPLAY_HUD));
+      if (has_word(b, n, "cluster")) bits |= (uint8_t)(1u << CHS_DISPLAY_CLUSTER);
+      if (has_word(b, n, "hud")) bits |= (uint8_t)(1u << CHS_DISPLAY_HUD);
+    }
+  }
+  if (bits != c->nav_bits) {
+    most_log(c, 1, "most: BMW navigation flag: %s", bits == 3 ? "guides" : bits == 2 ? "holds the HUD" : bits ? "holds the cluster" : "not guiding");
+    c->nav_bits = bits;
+  }
+}
+
 int factory_of(struct most_ctx *c, struct most_term *t)
 {
   (void)c;
@@ -161,6 +208,8 @@ static int compute(struct most_ctx *c, struct most_term *t)
 {
   uint32_t now = most_now(c);
   int f = 0;
+  /* 4. the flag file */
+  if (t->disp < CHS_DISPLAYS && (c->nav_bits & (1u << t->disp))) f = 1;
   /* 1. the navigation's yield */
   if (t->nav_ms && chs_since(now, t->nav_ms) < 5000) f = 1;
   /* 2. cover; on the 6WB's HUD a warning with its bar by its own rule */
@@ -238,6 +287,7 @@ static void sel_poll(struct most_ctx *c, struct most_term *t)
 void factory_step(struct most_ctx *c)
 {
   unsigned i;
+  nav_flag(c);
   for (i = 0; i < 2; i++) {
     struct most_term *t = &c->term[i];
     sel_poll(c, t);

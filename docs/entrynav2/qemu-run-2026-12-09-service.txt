@@ -1,0 +1,160 @@
+# QEMU run 2026-12-09 (service finished): serial log, proof section (kernel and IDEMU DEBUG noise removed), then the IPU stand-in's frames
+## boot.log
+=== CHS PROOF begin
+Linux xse-j6-apn-entryevo 6.1.0-50-armmp #1 SMP Debian 6.1.176-1 (2026-07-02) armv7l GNU/Linux
+/dev/vda on / type ext4 (ro,relatime)
+tmpfs on /dev/shm type tmpfs (rw,nosuid,nodev)
+drwxr-xr-x    5 root     root           180 Dec  9 15:14 .
+drwxrwxr-x    3 root     root            60 Dec  9 15:14 ..
+-rwxr-xr-x    1 root     root         35092 Dec  9 15:14 libchs-tool.so
+-rwxr-xr-x    1 root     root        187228 Dec  9 15:14 libclusterhud-svc.so
+-rwxr-xr-x    1 root     root         23672 Dec  9 15:14 libclusterhud.so
+drwxrwxrwx    2 root     root            60 Dec  9 15:14 prefs
+drwxrwxrwx    2 root     root            40 Dec  9 15:14 state
+drwxrwxrwx    2 root     root            60 Dec  9 15:14 users
+-rw-r--r--    1 root     root             6 Dec  9 15:14 version
+--- 1. test client as user carplay, no service yet: the client must start it
+family generic-most, firmware , generation 1, night 255
+cluster: installed 1 allowed 1 available 0, transport 1, most_tx 4, factory 0, source guessed, panel 0x0
+  guidance: kinds installed 0x20 allowed 0x20 available 0x0, owner ''
+    picture 170x120 [guessed], text 3 lines x 32 chars roles 0x7, polygons 40 points x 64 flags 0x5, refresh 100 ms
+--- 2. the service process: pid file '1206'
+Name:	cat
+PPid:	1
+Uid:	1081	1081	1081	1081
+--- UDP sockets on 42890 (0xA78A)
+   23: 0100007F:F7EF 0100007F:A78A 01 00000000:00000000 00:00000000 00000000  1081        0 13113 2 c2811500 0                 
+  434: 0100007F:A78A 00000000:0000 07 00000000:00000000 00:00000000 00000000  1081        0 14092 2 c1b31500 0                 
+--- files
+-rw-r--r--    1 carplay  carplay       1384 Dec  9 15:15 chs-tool.out
+-rw-r--r--    1 carplay  carplay       1384 Dec  9 15:15 chs-tool.stdout
+-rw-rw-rw-    1 carplay  carplay          5 Dec  9 15:15 clusterhud-pid
+-rw-rw-rw-    1 carplay  carplay        407 Dec  9 15:15 clusterhud-state
+-rw-rw-rw-    1 carplay  carplay        555 Dec  9 15:15 clusterhud.log
+/opt/app/cisu/clusterhud/prefs:
+drwxrwxrwx    2 root     root            60 Dec  9 15:14 .
+drwxr-xr-x    5 root     root           180 Dec  9 15:14 ..
+-rw-r--r--    1 root     root             2 Dec  9 15:14 log
+
+/opt/app/cisu/clusterhud/state:
+drwxrwxrwx    2 root     root            40 Dec  9 15:14 .
+drwxr-xr-x    5 root     root           180 Dec  9 15:14 ..
+--- service log
+38889 most: vMOST link up, device 0100
+38895 most: family generic-most (guessed, nothing known yet)
+38896 most: open over vmost
+38896 core: back end most-hudterm open
+38910 ric: open, family generic-someip, codec fw (complete 1)
+38910 core: back end someip-ric open
+38911 core: up, port 42890, epoch 1796829324, video as bitmaps yes, H.264 decoder no
+38926 ipc: hello chs-tool pid 1191 -> session 708c708d
+38951 nav: on the session bus unix:path=/tmp/session_bus_socket
+38951 most: MOST client registered, device 0100
+39293 sess: drop chs-tool (708c708d)
+--- flag file
+cat: can't open '/dev/shm/clusterhud-ric-factory': No such file or directory
+--- 3. SIGTERM (the installer's stop)
+service ended
+--- 4. the service as root (an HMI plugin's), terminal address given, received messages traced
+Uid:	0	0	0	0
+--- 5. another local client sends on 82/00 (the unit's vmostctl), and injections as if from the cluster
+vmostctl --inject=0x101.0x82.0x00.0x210.0x6.0x00
+vmostctl --inject=101.82.00.210.6.00
+--- 6. carplay again, after root's service: rewrites root's files
+family generic-most, firmware , generation 1, night 255
+cluster: installed 1 allowed 1 available 0, transport 1, most_tx 4, factory 0, source guessed, panel 0x0
+38911 core: up, port 42890, epoch 1796829324, video as bitmaps yes, H.264 decoder no
+43189 core: up, port 42890, epoch 1796829329, video as bitmaps yes, H.264 decoder no
+67563 core: up, port 42890, epoch 1796829353, video as bitmaps yes, H.264 decoder no
+-rw-rw-rw-    1 carplay  carplay          5 Dec  9 15:15 clusterhud-pid
+-rw-rw-rw-    1 carplay  carplay        407 Dec  9 15:15 clusterhud-state
+-rw-rw-rw-    1 carplay  carplay       2745 Dec  9 15:15 clusterhud.log
+drwxrwxrwx    2 root     root            60 Dec  9 15:15 .
+drwxr-xr-x    5 root     root           180 Dec  9 15:14 ..
+-rw-rw-rw-    1 root     root             2 Dec  9 15:15 most_tx_00
+Uid:	1081	1081	1081	1081
+=== CHS PROOF end
+## fado.log
+1796829300.215 ctrl connected
+1796829300.236 high connected
+1796829300.438 ctrl type 4 len 2 f801
+1796829300.447 ctrl type 4 len 2 f681
+1796829300.462 ctrl type 7 len 2 f12b
+1796829300.472 ctrl type 7 len 2 f805
+1796829300.486 ctrl type 7 len 2 f205
+1796829300.500 ctrl type 7 len 2 0500
+1796829300.882 ctrl type 7 len 2 fa01
+1796829300.904 ctrl type 2 len 20 000000024131355f000000000100fa0102000200
+1796829300.916 ctrl type 2 len 20 000000024131355f000000000100fa0102000200
+1796829301.085 ctrl type 2 len 34 00100a000000000100100242280845727249443a3100424001010100fa0102020200
+1796829301.109 ctrl type 4 len 2 f802
+1796829301.261 ctrl type 7 len 2 0200
+1796829301.292 ctrl type 7 len 2 f12a
+1796829301.299 ctrl type 7 len 2 f12f
+1796829301.457 ctrl type 2 len 8 0100f12200080c00
+1796829324.697 ctrl type 7 len 2 8200
+1796829324.698 ctrl type 7 len 2 8202
+1796829324.718 ctrl type 7 len 2 5200
+1796829324.763 ctrl type 2 len 10 8200010002000a010100
+1796829324.763 ctrl type 2 len 10 8202010002000a010100
+1796829325.776 ctrl type 6 len 2 5200
+1796829325.776 ctrl type 6 len 2 8202
+1796829325.776 ctrl type 6 len 2 8200
+1796829328.977 ctrl type 7 len 2 8200
+1796829328.995 ctrl type 7 len 2 8202
+1796829329.007 ctrl type 7 len 2 5200
+1796829329.142 ctrl type 2 len 11 001f01010182000c040600
+1796829329.460 ctrl type 2 len 11 000501010182000c040600
+1796829329.769 ctrl type 2 len 10 001f010182000c040600
+1796829330.090 ctrl type 2 len 10 0005010182000c040600
+1796829330.397 ctrl type 2 len 11 001f01010182000c040602
+1796829330.397 ctrl type 8 len 7 01018200030000
+1796829330.707 ctrl type 2 len 11 000501010182000c040602
+1796829330.707 ctrl type 8 len 7 01018200030000
+1796829331.020 ctrl type 2 len 10 001f010182000c040602
+1796829331.020 ctrl type 8 len 7 01018200030000
+1796829331.323 ctrl type 2 len 10 0005010182000c040602
+1796829331.323 ctrl type 8 len 7 01018200030000
+1796829333.219 ctrl type 2 len 10 0005010182000c040602
+1796829333.219 ctrl type 2 len 11 000501010182000c040602
+1796829333.219 ctrl type 8 len 7 01018200030000
+1796829335.289 ctrl type 2 len 10 00000101820002100600
+1796829336.305 ctrl type 2 len 10 0005010182000c040600
+1796829337.584 ctrl type 2 len 9 000101820002100600
+1796829339.374 ctrl type 2 len 10 0005010182000c040600
+1796829339.700 ctrl type 2 len 11 000501010182000c040600
+1796829340.093 ctrl type 2 len 10 0000010182000c040d00
+1796829342.556 ctrl type 2 len 10 00000100820002040600
+1796829343.252 ctrl type 2 len 11 001f01010182000c040600
+1796829343.585 ctrl type 2 len 11 000501010182000c040600
+1796829343.893 ctrl type 2 len 10 001f010182000c040600
+1796829344.209 ctrl type 2 len 10 0005010182000c040600
+1796829344.535 ctrl type 2 len 11 001f01010182000c040602
+1796829344.535 ctrl type 8 len 7 01018200030000
+1796829344.865 ctrl type 2 len 11 000501010182000c040602
+1796829344.865 ctrl type 8 len 7 01018200030000
+1796829345.183 ctrl type 2 len 10 001f010182000c040602
+1796829345.183 ctrl type 8 len 7 01018200030000
+1796829345.501 ctrl type 2 len 10 0005010182000c040602
+1796829345.501 ctrl type 8 len 7 01018200030000
+1796829349.195 ctrl type 6 len 2 5200
+1796829349.195 ctrl type 6 len 2 8202
+1796829349.195 ctrl type 6 len 2 8200
+1796829353.347 ctrl type 7 len 2 8200
+1796829353.355 ctrl type 7 len 2 8202
+1796829353.370 ctrl type 7 len 2 5200
+1796829353.413 ctrl type 2 len 10 8200010002000a010100
+1796829353.413 ctrl type 2 len 10 8202010002000a010100
+1796829354.474 ctrl type 6 len 2 5200
+1796829354.474 ctrl type 6 len 2 8202
+1796829354.474 ctrl type 6 len 2 8200
+1796829357.494 high closed
+1796829357.494 ctrl closed
+
+## the run before (same day): vmostctl, another local client, sending on 82/00 while our service has the 82/00 shadow
+## its frames reach the IPU (type 2, payload first: [data][dev][fb][inst][fkt][op][tx]); our trace shows no copy of them
+44:1796828846.406 ctrl type 2 len 10 00000101820002100600
+46:1796828848.711 ctrl type 2 len 9 000101820002100600
+49:1796828851.315 ctrl type 2 len 10 0000010182000c040d00
+50:1796828853.768 ctrl type 2 len 10 00000100820002040600
+44213 most: vmost rx 0100 02/00 fkt a00 op c len 1 00000000

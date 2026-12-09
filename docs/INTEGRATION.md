@@ -34,6 +34,8 @@ Header: `include/clusterhud.h`. Either of:
 
   If your object already defines `__aeabi_memcpy` and friends (a freestanding C++ part often does), drop `chs_aeabi.c` or use `--allow-multiple-definition`; exactly one set must remain.
 
+For an EntryNav2 / Entry Evo app (Linux, hard-float), the same sources are compiled with `-DCHS_LINUX` and the target flags of `build_entrynav2.sh`, or `plugin/entrynav2/libclusterhud.so` is linked; the app process needs `/usr/local/lib` in its `LD_LIBRARY_PATH` (CARPLAY has it), which the library passes on to the service it starts.
+
 Build rules for code that goes to the unit are in `BUILD_RULES.md` (no C++ runtime, no floating point, no division by a variable, no system headers: the client includes only `src/port/chs_port.h`).
 
 ### 2. The wire protocol
