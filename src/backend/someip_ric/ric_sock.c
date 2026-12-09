@@ -296,3 +296,23 @@ int ric_parse_addr(const char *s, uint32_t *ip, uint16_t *port)
   *port = (uint16_t)p;
   return 0;
 }
+
+/* "30502 32502" or "30502,32502": up to 4 ports into out (ric_sock.h) */
+uint8_t ric_parse_ports(const char *s, uint16_t *out)
+{
+  uint8_t n = 0;
+  while (*s) {
+    uint32_t p = 0;
+    unsigned digits = 0;
+    while (*s == ' ' || *s == ',' || *s == '\n') s++;
+    if (!*s) break;
+    while (*s >= '0' && *s <= '9') {
+      p = p * 10u + (uint32_t)(*s++ - '0');
+      if (p > 65535u) return 0;
+      digits++;
+    }
+    if (!digits || !p || (*s && *s != ' ' && *s != ',' && *s != '\n') || n >= 4u) return 0;
+    out[n++] = (uint16_t)p;
+  }
+  return n;
+}

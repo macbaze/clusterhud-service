@@ -45,5 +45,7 @@ int      ric_sock_source_missing(void);
 
 /* "a.b.c.d:port" -> ip/port in host order. 0 on success. */
 int  ric_parse_addr(const char *s, uint32_t *ip, uint16_t *port);
+/* "30502 32502" or "30502,32502": up to 4 ports into out (room for 4); their number, 0 for anything else. */
+uint8_t ric_parse_ports(const char *s, uint16_t *out);
 
 #endif

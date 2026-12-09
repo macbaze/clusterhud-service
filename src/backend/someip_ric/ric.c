@@ -57,6 +57,8 @@ struct ric_ctx {
   uint8_t  sent_valid, marker_wanted, marker_written, avail_last;
   uint32_t ip;
   uint16_t port, session;
+  uint16_t ports[RIC_PORTS_MAX]; /* candidates (RIC_PORTS in ric.h); port = ports[port_i] */
+  uint8_t  nports, port_i, port_found;
   int      fd;
   uint32_t t_state, next_try, backoff, f_next;
   uint32_t handle, dirty;
@@ -259,9 +261,20 @@ static void marker_remove(struct ric_ctx *r)
 
 /* ---- connection --------------------------------------------------------- */
 
+/* A connection that never stood: the next port candidate, until one has stood (then it is the cluster's and kept). */
+static void next_port(struct ric_ctx *r)
+{
+  uint16_t was = r->port;
+  if (r->port_found || r->nports < 2) return;
+  if (++r->port_i >= r->nports) r->port_i = 0;
+  r->port = r->ports[r->port_i];
+  RLOG(r, 1, "ric: nothing on port %u, trying %u", (unsigned)was, (unsigned)r->port);
+}
+
 static void drop_conn(struct ric_ctx *r, const char *why)
 {
   uint32_t now = now_of(r);
+  if (r->fd >= 0 && r->state == RS_CONNECTING) next_port(r);
   if (r->fd >= 0) {
     RLOG(r, 1, "ric: connection dropped (%s), retry in %u ms", why, (unsigned)r->backoff);
     ric_tcp_close(r->fd);
@@ -531,13 +544,43 @@ static int ric_open(const struct chs_env *env, void **ctx)
   }
   if (!r->prof) return -1;
   r->ip = RIC_DEFAULT_IP;
-  r->port = RIC_DEFAULT_PORT;
-  a = getenv("CHS_RIC_ADDR");
-  if (a && *a && ric_parse_addr(a, &r->ip, &r->port) != 0) {
-    RLOG(r, 0, "ric: CHS_RIC_ADDR \"%s\" is not a.b.c.d:port", a);
-    r->ip = RIC_DEFAULT_IP;
-    r->port = RIC_DEFAULT_PORT;
+  r->ports[0] = RIC_DEFAULT_PORT;
+  r->ports[1] = RIC_ALT_PORT;
+  r->nports = 2;
+  {
+    char pl[64];
+    if (r->env.pref && r->env.pref("ric_ports", pl, sizeof pl) == 0 && pl[0]) {
+      uint16_t got[RIC_PORTS_MAX];
+      uint8_t n = ric_parse_ports(pl, got), k;
+      for (k = 0; k < n; k++) r->ports[k] = got[k];
+      if (n) r->nports = n;
+      else RLOG(r, 0, "ric: switch ric_ports \"%s\" is not a list of ports", pl);
+    }
   }
+  a = getenv("CHS_RIC_ADDR");
+  if (a && *a) {
+    char one[32];
+    unsigned i = 0;
+    uint16_t p0 = 0;
+    while (a[i] && a[i] != ',' && i + 1 < sizeof one) {
+      one[i] = a[i];
+      i++;
+    }
+    one[i] = 0;
+    if (ric_parse_addr(one, &r->ip, &p0) != 0) {
+      RLOG(r, 0, "ric: CHS_RIC_ADDR \"%s\" is not a.b.c.d:port[,port...]", a);
+      r->ip = RIC_DEFAULT_IP;
+    } else {
+      uint16_t more[RIC_PORTS_MAX];
+      uint8_t n = a[i] == ',' ? ric_parse_ports(a + i + 1, more) : 0, k;
+      r->ports[0] = p0;
+      r->nports = 1;
+      for (k = 0; k < n && r->nports < RIC_PORTS_MAX; k++) r->ports[r->nports++] = more[k];
+    }
+  }
+  r->port_i = 0;
+  r->port_found = 0;
+  r->port = r->ports[0];
   r->codec = g_codec_next ? g_codec_next : &ric_codec_fw;
   r->fsrc = g_fsrc_next ? g_fsrc_next : &ric_factory_file;
   r->fsrc->start();
@@ -628,6 +671,7 @@ static void ric_tick(void *ctx)
     if (since(now, r->next_try) >= 0) {
       r->fd = ric_tcp_start(r->ip, r->port);
       if (r->fd < 0) {
+        next_port(r);
         r->next_try = now + r->backoff;
         r->backoff = r->backoff >= BACKOFF_MAX_MS / 2 ? BACKOFF_MAX_MS : r->backoff * 2u;
       } else {
@@ -640,8 +684,9 @@ static void ric_tick(void *ctx)
       r->st.connects++;
       ric_rx_reset(&r->rx);
       tx_reset(r);
-      if (!r->reached) RLOG(r, 1, "ric: cluster reached");
+      if (!r->reached) RLOG(r, 1, "ric: cluster reached on port %u", (unsigned)r->port);
       r->reached = 1;
+      r->port_found = 1;
       enter(r, RS_CONNECTED);
       r->t_state = now - STEP_RETRY_MS; /* set up the session at once */
     } else if (since(now, r->t_state) > (int32_t)CONNECT_TIMEOUT_MS) {

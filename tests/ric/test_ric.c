@@ -1030,6 +1030,36 @@ static void test_clear_tool(void)
   fake_stop(&F);
 }
 
+/* Port candidates (ric.h RIC_ALT_PORT): nothing on the first port, the cluster on the second; the port that stood is kept */
+static void test_port_candidates(void)
+{
+  struct fake_cluster dead;
+  struct ric_stats s;
+  char a[80];
+  uint16_t pl[4];
+  CHECK(ric_parse_ports("30502 32502", pl) == 2 && pl[0] == 30502 && pl[1] == 32502);
+  CHECK(ric_parse_ports("30502,32502\n", pl) == 2);
+  CHECK(ric_parse_ports("1 2 3 4", pl) == 4 && ric_parse_ports("1 2 3 4 5", pl) == 0);
+  CHECK(ric_parse_ports("30502 x", pl) == 0 && ric_parse_ports("70000", pl) == 0 && ric_parse_ports("0", pl) == 0);
+  CHECK(ric_parse_ports("", pl) == 0);
+  memset(&dead, 0, sizeof dead);
+  CHECK(fake_start(&dead) == 0);
+  fake_stop(&dead);                  /* a port nobody listens on */
+  CHECK(fake_start(&F) == 0);
+  snprintf(a, sizeof a, "127.0.0.1:%u,%u", (unsigned)dead.port, (unsigned)F.port);
+  setenv("CHS_RIC_ADDR", a, 1);
+  CHECK(open_be(&g_test_codec) == 0);
+  CHECK(pump_until_state(RS_OPEN, 12000));
+  ric_get_stats(&s);
+  CHECK(s.connects == 1 && F.accepted == 1);
+  /* a drop after it stood: back on the same port, the dead one is not tried again */
+  fake_drop(&F);
+  pump(50);
+  CHECK(pump_until_state(RS_OPEN, 3000));
+  CHECK(F.accepted == 2);
+  close_all();
+}
+
 int main(void)
 {
   const char *tmp = getenv("TMPDIR");
@@ -1051,6 +1081,7 @@ int main(void)
   test_cancel();
   test_factory();
   test_reconnect();
+  test_port_candidates();
   test_double_answers();
   test_nonblocking();
   test_doc_codec_and_families();

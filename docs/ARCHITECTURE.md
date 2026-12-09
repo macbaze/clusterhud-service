@@ -186,6 +186,7 @@ Files in `$CLUSTERHUD_HOME/prefs/`, one per key; content is the value, an absent
 | `hud_box` | `mini`, `6wa`, `<x> <y> <size>`, `<x0> <y0> <x1> <y1>` | 1.5.x's switch, same forms: where the app's arrow goes on the terminal drawn on (82/00, or 82/02 when it is the only one), over the profile's box and over a size answer. `mini` = (35,15)-(85,65) in a 120x72 buffer, `6wa` = (70,20)-(170,120) in 170x120; the other forms keep the buffer, grown to hold the box. For a cluster that answers no size or a wrong one (F25 X3 issue #9: 0 x 0, `mini` verified there) |
 | `hud_box_2` | `full`, `<x0> <y0> <x1> <y1>` | the 82/02 terminal next to 82/00 (the 6WB's HUD copies, 1.3.9): its box (each side more than 8), or `full` = the 82/00 terminal's box unchanged |
 | `hud_sel_poll` | any | asks HUDSelection (C01) every 2 s; over DSI the service never sees the status the cluster sends the HMI |
+| `ric_ports` | ports separated by spaces | the SOME/IP guidance port candidates, tried in turn until a connection stands (default `30502 32502`: G20, F44); the port is the cluster's |
 
 There are no switches for looks (fill, blink, colours): those belong to each app's own settings. The MOST back end's own keys are about the unit only: `hud_hide`, `hud_text_handles`, `hud_text_enc`, `hud_comma`, `hud_points`, `hud_box`, `hud_box_2`, and the bitmap and polling keys above. All MOST keys are read when the service starts.
 
