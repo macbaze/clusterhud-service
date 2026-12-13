@@ -11,9 +11,12 @@
 #include <unistd.h>
 
 #include "../../src/backend/most_hudterm/most_int.h"
+#include "../../src/render/render.h"
 
 struct fake;
 struct fake *fake_reset(uint16_t host0, uint16_t host2, char *log, unsigned cap);
+void fake_dsi(struct fake *f);
+void fake_release(struct fake *f);
 void fake_size(struct fake *f, uint16_t h, uint16_t w, uint16_t ht);
 void fake_inject(uint16_t src, uint16_t dst, uint8_t fb, uint8_t inst, uint16_t fkt, uint8_t op, const uint8_t *d, unsigned n);
 /* the parts of struct fake the tests set (same layout as link_fake.c) */
@@ -550,7 +553,8 @@ static void t_fallback(void)
   CHECK(open_be() == 0);
   show(CHS_DISPLAY_HUD, &g);
   run(2000);
-  CHECK(count("00 batch") == 1 && count("00 t1 21d:") == 1 && count(" t0 ") == 0);
+  /* most_mix (default): once type 1 is decided the small calls go on type 0, the frame switch among them */
+  CHECK(count("00 batch") == 1 && count("00 t1 ") >= 1 && count("00 t0 21d:") == 1 && count("00 t1 21d:") == 0);
   CHECK(get_state("most_tx_00", b, sizeof b) > 0 && b[0] == '1');
   close_be();
   cluster(0x0101, 0);
@@ -558,7 +562,20 @@ static void t_fallback(void)
   CHECK(open_be() == 0);
   show(CHS_DISPLAY_HUD, &g);
   run(1000);
-  CHECK(count("batch") == 0 && count("00 t1 21d:") == 1); /* remembered */
+  CHECK(count("batch") == 0 && count("00 t0 21d:") == 1 && count(" t4 ") == 0); /* remembered: type 1, mixed at once */
+  close_be();
+  /* most_mix 0: type 1 decided, every call on it */
+  wipe();
+  set_pref("family", "mini-f5x-hud");
+  set_pref("most_mix", "0");
+  cluster(0x0101, 0);
+  fake_size(F, 5, 120, 72);
+  F->refuse_batch = 1;
+  CHECK(open_be() == 0);
+  show(CHS_DISPLAY_HUD, &g);
+  run(2000);
+  CHECK(count("00 batch") == 1 && count("00 t1 21d:") == 1 && count(" t0 ") == 0);
+  CHECK(get_state("most_tx_00", b, sizeof b) > 0 && b[0] == '1');
   close_be();
   /* 4 -> 1 -> 0: a type 1 call refused with an error */
   wipe();
@@ -572,7 +589,19 @@ static void t_fallback(void)
   run(500);
   CHECK(count("00 t1 c04:") >= 1 && get_state("most_tx_00", b, sizeof b) > 0 && b[0] == '0');
   close_be();
-  /* switch most_tx 1: single MOST High calls */
+  /* switch most_tx 1 with most_mix 0: every call a single MOST High call */
+  wipe();
+  set_pref("family", "mini-f5x-hud");
+  set_pref("most_tx", "1");
+  set_pref("most_mix", "0");
+  cluster(0x0101, 0);
+  CHECK(open_be() == 0);
+  show(CHS_DISPLAY_HUD, &g);
+  run(1000);
+  CHECK(count("00 t1 21d:") == 1 && count("batch") == 0 && count(" t0 ") == 0);
+  CHECK(bcount("every call with the MOST High type (switch most_mix 0)") == 1);
+  close_be();
+  /* switch most_tx 1, most_mix on (the default): the drawing's small calls on type 0, none on type 1 or 4 */
   wipe();
   set_pref("family", "mini-f5x-hud");
   set_pref("most_tx", "1");
@@ -580,7 +609,39 @@ static void t_fallback(void)
   CHECK(open_be() == 0);
   show(CHS_DISPLAY_HUD, &g);
   run(1000);
-  CHECK(count("00 t1 21d:") == 1 && count("batch") == 0 && count(" t0 ") == 0);
+  CHECK(count("00 t0 21d:") == 1 && count("00 t1 21d:") == 0 && count("batch") == 0 && count(" t4 ") == 0);
+  CHECK(bcount("switch most_mix") == 0);
+  close_be();
+  /* a family that refuses type 0 (mini-digital, CHS_QUIRK_NO_TX0): no mix, the small calls stay on type 1 */
+  wipe();
+  set_pref("family", "mini-digital");
+  set_pref("most_tx", "1");
+  cluster(0x0101, 0);
+  CHECK(open_be() == 0);
+  run(1000);
+  CHECK(count(" t0 ") == 0 && count("00 t1 ") >= 1);
+  close_be();
+  /* switch most_tx 3 with most_mix 0: the other MOST High types go as single calls with their own number, nothing on 0, 1 or 4 */
+  wipe();
+  set_pref("family", "mini-f5x-hud");
+  set_pref("most_tx", "3");
+  set_pref("most_mix", "0");
+  cluster(0x0101, 0);
+  CHECK(open_be() == 0);
+  show(CHS_DISPLAY_HUD, &g);
+  run(1000);
+  CHECK(count("00 t3 21d:") == 1 && count("batch") == 0 && count(" t0 ") == 0 && count(" t1 ") == 0 && count(" t4 ") == 0);
+  CHECK(bcount("transmission type 3 (switch most_tx)") == 1);
+  close_be();
+  /* most_tx 5 is no type: ignored */
+  wipe();
+  set_pref("family", "mini-f5x-hud");
+  set_pref("most_tx", "5");
+  cluster(0x0101, 0);
+  CHECK(open_be() == 0);
+  show(CHS_DISPLAY_HUD, &g);
+  run(1000);
+  CHECK(count(" t5 ") == 0 && bcount("switch most_tx") == 0);
   close_be();
 }
 
@@ -602,6 +663,24 @@ static void t_pacing(void)
   run(100);
   n2 = count("00 t0");
   CHECK(n1 == 1 && n2 == 2); /* one call per pace_ms (100) without answers */
+  close_be();
+  /* call_wait 60: the next call 60 ms after the last, answered or not */
+  wipe();
+  set_pref("family", "mini-f5x-hud");
+  set_pref("most_tx", "0");
+  set_pref("call_wait", "60");
+  cluster(0x0101, 0);
+  F->mode[0] = FK_SILENT;
+  CHECK(open_be() == 0);
+  CHECK(bcount("switch call_wait") == 1);
+  run(2500);
+  clear_log();
+  show(CHS_DISPLAY_HUD, &g);
+  run(50);
+  n1 = count("00 t0");
+  run(30);
+  n2 = count("00 t0");
+  CHECK(n1 == 1 && n2 == 2);
   close_be();
   /* answered: the next call at once; busy 0x40: the same call again 10 ms later */
   wipe();
@@ -887,7 +966,18 @@ static void t_factory(void)
   show(CHS_DISPLAY_HUD, &g);
   run(1000);
   CHECK(B->factory_active(C, CHS_DISPLAY_HUD) == 0);
-  /* one stray call while our picture is up: covered until 4 s of quiet */
+  /* BMW shows the same frame from the shared node address after our echo. */
+  const uint8_t frame_on[] = { 0, 1, 1 };
+  CHECK(count("204:000101") == 1);
+  g_chg = 0;
+  fake_inject(0x2000, 0x0101, 0x82, 0, F_SETVIS, MOST_OP_START_RA, frame_on, sizeof frame_on);
+  run(50);
+  CHECK(B->factory_active(C, CHS_DISPLAY_HUD) == 1 && (g_chg & CHS_CHG_FACTORY));
+  run(3000);
+  CHECK(B->factory_active(C, CHS_DISPLAY_HUD) == 1);
+  run(1100);
+  CHECK(B->factory_active(C, CHS_DISPLAY_HUD) == 0);
+  /* one stray call of another device while our picture is up: covered until 4 s of quiet */
   g_chg = 0;
   fake_inject(0x0103, 0x0101, 0x82, 0, F_SETTEXT, MOST_OP_START_RA, d, 4);
   run(50);
@@ -1187,7 +1277,124 @@ static void t_bitmap(void)
   STUB(count(" b c05:") == 19 && count("c05:00130000000083011300") == 1 && count("00 batch ") >= 9 && count("00 batch 2\n") >= 7);
   CHECK(count(" b c05:0013000000008301") == 1 && count(" t0 ") == 0); /* in the batch */
   close_be();
-  /* 6WB HUD: type 1, 2002-byte segments, both planes' SetVisibility */
+  /* MINI digital (2026-12-11): the map on the instrument display = C05 0x83 into junction view 0x13 of frame 3 (TopFrame3 0x10) as
+   * type-4 batch records (docs/FAMILIES.md, in-car runbook 1b); 356 x 144 at most, x / y ignored by the unit */
+  wipe();
+  set_pref("family", "mini-digital");
+  cluster(0x0101, 0);
+  CHECK(open_be() == 0);
+  run(500);
+  CHECK(count("702:") == 0); /* nothing to draw yet: the view is left alone */
+  clear_log();
+  p.x = 0;
+  p.y = 0;
+  p.flags = 0;
+  p.w = 356;
+  p.h = 144;
+  CHECK(B->show_bitmap(C, CHS_DISPLAY_CLUSTER, CHS_AREA_MAP, &p, &lim) == CHS_OK);
+  run(4000);
+  dump("minidig_map");
+  /* type 1 while the terminal stays on type 4 (bmp.most_tx 1, as the 6WB): the whole picture in one MOST High call */
+  CHECK(count(" t1 c05:0013000000008301") == 1 && count(" t1 c05:") == 1 && count(" b c05:") == 0 && count(" t0 c05:") == 0);
+  CHECK(count("00 batch ") >= 1); /* the frame and SetVisibility calls still in batches */
+  CHECK(count("204:001001") == 1 && count("204:001301") == 1 && count("20e:00140013") == 1); /* frame 3 + 0x13 shown, swapped in */
+  /* CHS_QUIRK_KOMBI_NAV: the cluster's navigation view selected first, E0/0 702 Set 04 00 (big-endian), once in this run */
+  CHECK(count("fbe0.00 op0 tx0 702:0400") == 1 && count("702:0004") == 0);
+  clear_log();
+  run(31000);
+  CHECK(B->show_bitmap(C, CHS_DISPLAY_CLUSTER, CHS_AREA_MAP, &p, &lim) == CHS_OK);
+  run(2000);
+  dump("minidig_map2");
+  CHECK(count("fbe0.00 op0 tx0 702:0400") == 1); /* again after 30 s while pictures go */
+  p.w = 360;
+  CHECK(B->show_bitmap(C, CHS_DISPLAY_CLUSTER, CHS_AREA_MAP, &p, &lim) == CHS_E_TOO_BIG && lim.what == CHS_LIM_WIDTH && lim.limit == 356);
+  close_be();
+  /* CHS_QUIRK_FRAMES_EXCL: the arrow drawn, then the map: the guidance frame (1) goes off and stays off while the map is up; the
+   * map cleared, the arrow comes back */
+  wipe();
+  set_pref("family", "mini-digital");
+  cluster(0x0101, 0);
+  CHECK(open_be() == 0);
+  run(500);
+  {
+    struct chs_guidance gg = guid(CHS_MAN_TURN, CHS_DIR_RIGHT, 250, "Ringstrasse", 1);
+    show(CHS_DISPLAY_CLUSTER, &gg);
+    run(2000);
+    CHECK(count("204:000101") == 1 && count("21d:") >= 1);
+    clear_log();
+    p.w = 356;
+    CHECK(B->show_bitmap(C, CHS_DISPLAY_CLUSTER, CHS_AREA_MAP, &p, &lim) == CHS_OK);
+    run(3000);
+    CHECK(count("204:000100") == 1 && count(" t1 c05:") == 1);
+    clear_log();
+    gg = guid(CHS_MAN_TURN, CHS_DIR_LEFT, 150, "Ringstrasse", 2);
+    show(CHS_DISPLAY_CLUSTER, &gg);
+    run(2000);
+    CHECK(count("204:000101") == 0 && count("21d:") == 0); /* nothing of the arrow while the map is up */
+    clear_log();
+    B->clear(C, CHS_DISPLAY_CLUSTER, CHS_AREA_MAP);
+    run(3000);
+    CHECK(count("204:000101") == 1); /* the arrow back */
+  }
+  close_be();
+  /* switch kombi_nav 0: the view is never touched */
+  wipe();
+  set_pref("family", "mini-digital");
+  set_pref("kombi_nav", "0");
+  cluster(0x0101, 0);
+  CHECK(open_be() == 0);
+  run(500);
+  p.w = 356;
+  CHECK(B->show_bitmap(C, CHS_DISPLAY_CLUSTER, CHS_AREA_MAP, &p, &lim) == CHS_OK);
+  run(4000);
+  CHECK(count(" t1 c05:") == 1 && count("702:") == 0);
+  close_be();
+  wipe();
+  set_pref("family", "mini-digital");
+  cluster(0x0101, 0);
+  CHECK(open_be() == 0);
+  run(500);
+  close_be();
+  /* switch bmp_tx 4: the picture in the type 4 batches, 390-byte records */
+  wipe();
+  set_pref("family", "mini-digital");
+  set_pref("bmp_tx", "4");
+  cluster(0x0101, 0);
+  CHECK(open_be() == 0);
+  run(500);
+  clear_log();
+  p.w = 356;
+  CHECK(B->show_bitmap(C, CHS_DISPLAY_CLUSTER, CHS_AREA_MAP, &p, &lim) == CHS_OK);
+  run(4000);
+  CHECK(count(" b c05:0013000000008301") == 1 && count(" t1 c05:") == 0 && count(" t0 c05:") == 0); /* in the batch, format 83 */
+  close_be();
+  /* ... and with the switch most_tx 1 (MOST High single): C05 calls of one block (56 KB of picture) at most, type 1 */
+  wipe();
+  set_pref("family", "mini-digital");
+  set_pref("most_tx", "1");
+  cluster(0x0101, 0);
+  CHECK(open_be() == 0);
+  run(500);
+  clear_log();
+  p.w = 356;
+  CHECK(B->show_bitmap(C, CHS_DISPLAY_CLUSTER, CHS_AREA_MAP, &p, &lim) == CHS_OK);
+  run(8000);
+  dump("minidig_map_t1");
+  CHECK(count(" t1 c05:0013000000008301") == 1 && count(" b c05:") == 0);
+  CHECK(count(" t1 c05:0013000000008301") == count(" t1 c05:")); /* the whole picture in one call (56 KB a call) */
+  {
+    const char *l = LOG;
+    unsigned longest = 0;
+    while ((l = strstr(l, " t1 c05:")) != 0) {
+      const char *e = strchr(l, '\n');
+      unsigned n = (unsigned)((e ? e : l + strlen(l)) - (l + 8)) / 2;
+      if (n > longest) longest = n;
+      l += 8;
+    }
+    CHECK(longest > 0 && longest <= 10 + 57344);
+  }
+  close_be();
+  /* 6WB HUD: type 1, segments of up to 56 KB (one MOST High block), both planes' SetVisibility */
   wipe();
   set_pref("family", "bmw-6wb");
   cluster(0x0101, 0x0102);
@@ -1201,13 +1408,157 @@ static void t_bitmap(void)
   p.flags = CHS_BMP_EXTENDED;
   CHECK(B->show_bitmap(C, CHS_DISPLAY_HUD, CHS_AREA_MAP, &p, &lim) == CHS_OK);
   run(3000);
-  STUB(count("02 t1 c05:002cff3effcf810d") == 1 && count("02 t1 c05:") == 13);
+  STUB(count("02 t1 c05:002cff3effcf8101") == 1 && count("02 t1 c05:") == 1); /* one call: was 13 of 2002 bytes */
   CHECK(count("02 t1 c05:002cff3effcf8101") == 1); /* type 1, format 81, at (-194,-49) */
   CHECK(count("20e:002d002c") == 1 && count("204:002d00") == 1);
   close_be();
 }
 
 /* tones to the unit's colours, an explicit palette index, the app's own blink (two drawings), day / night */
+/* bmp_seg_max (emulators whose MOST bridge drops long messages): every C05 segment held to it, the picture split into more calls */
+static unsigned c05_longest(unsigned *calls)
+{
+  const char *q = LOG;
+  unsigned best = 0, n = 0, len;
+  while ((q = strstr(q, " c05:")) != 0) {
+    q += 5;
+    for (len = 0; q[len] && q[len] != '\n'; len++) {}
+    if (len > best) best = len;
+    n++;
+  }
+  *calls = n;
+  return best / 2; /* bytes of the call: header and data */
+}
+
+static void seg_max_run(const char *max, unsigned *longest, unsigned *calls, uint32_t *probe_seg)
+{
+  struct chs_picture p;
+  struct chs_limit lim;
+  struct chs_bitmap_info bi;
+  memset(&p, 0, sizeof p);
+  p.argb = g_pix;
+  wipe();
+  set_pref("family", "mini-f5x-hud");
+  set_pref("most_tx", "0");
+  if (max) set_pref("bmp_seg_max", max);
+  cluster(0x0101, 0);
+  fake_size(F, 0x13, 250, 116);
+  CHECK(open_be() == 0);
+  run(200);
+  memset(&bi, 0, sizeof bi);
+  B->bitmap_probe(C, CHS_DISPLAY_HUD, CHS_AREA_MAP, &bi);
+  *probe_seg = bi.max_segment_bytes;
+  clear_log();
+  p.w = 248;
+  p.h = 116;
+  CHECK(B->show_bitmap(C, CHS_DISPLAY_HUD, CHS_AREA_SIDE, &p, &lim) == CHS_OK);
+  run(4000);
+  CHECK(B->busy(C, CHS_DISPLAY_HUD, CHS_AREA_SIDE) == 0);
+  *longest = c05_longest(calls);
+  close_be();
+}
+
+/* data bytes of every C05 call in the log (the 10-byte segment header taken off) */
+static unsigned c05_data_bytes(void)
+{
+  const char *q = LOG;
+  unsigned sum = 0, len;
+  while ((q = strstr(q, " c05:")) != 0) {
+    q += 5;
+    for (len = 0; q[len] && q[len] != '\n'; len++) {}
+    if (len / 2 > 10) sum += len / 2 - 10;
+  }
+  return sum;
+}
+
+/* 0.5.7: the colour count is the client's (chs_bitmap.colours -> chs_picture.colours). A picture of about 900 colours (248 x 116
+ * gradient) on the MINI F5x HUD and the MINI digital cluster: uncut when the client asks none, cut to 64 when it asks 64; the
+ * tester's pref bmp_colours overrides the client either way (1 = none) and is what chs_bitmap_info.colours reports */
+static unsigned colours_run(const char *family, uint8_t display, const char *pref, uint8_t client, uint8_t *reported, unsigned *want0,
+                            unsigned *want64)
+{
+  static uint8_t out[248 * 116 * 4 + 64], scr[248 * 116 * 2];
+  struct chs_picture p;
+  struct chs_limit lim;
+  struct chs_bitmap_info bi;
+  unsigned x, y, got;
+  int mini_digital = family[5] == 'd';
+  memset(&p, 0, sizeof p);
+  p.argb = g_pix;
+  p.w = 248;
+  p.h = 116;
+  p.colours = client;
+  for (y = 0; y < p.h; y++)
+    for (x = 0; x < p.w; x++) g_pix[y * p.w + x] = 0xff000080u | (uint32_t)x << 16 | (uint32_t)(y * 2) << 8;
+  *want0 = (unsigned)chs_c05_rle16x(&p, 0, (uint8_t)mini_digital, out, sizeof out, scr);
+  *want64 = (unsigned)chs_c05_rle16x(&p, 64, (uint8_t)mini_digital, out, sizeof out, scr);
+  wipe();
+  set_pref("family", family);
+  set_pref("most_tx", "0");
+  if (pref) set_pref("bmp_colours", pref);
+  cluster(0x0101, 0);
+  fake_size(F, 0x13, mini_digital ? 356 : 250, mini_digital ? 144 : 116);
+  CHECK(open_be() == 0);
+  run(200);
+  memset(&bi, 0, sizeof bi);
+  CHECK(B->bitmap_probe(C, display, CHS_AREA_MAP, &bi) >= 0 && bi.supported);
+  *reported = bi.colours;
+  clear_log();
+  CHECK(B->show_bitmap(C, display, CHS_AREA_MAP, &p, &lim) == CHS_OK);
+  run(6000);
+  CHECK(B->busy(C, display, CHS_AREA_MAP) == 0);
+  got = c05_data_bytes();
+  close_be();
+  return got;
+}
+
+static void t_bitmap_colours(void)
+{
+  static const struct { const char *family; uint8_t display; } fam[] = {
+    { "mini-f5x-hud", CHS_DISPLAY_HUD }, { "mini-digital", CHS_DISPLAY_CLUSTER } };
+  unsigned k, n, w0, w64;
+  uint8_t rep;
+  static const struct { const char *pref; uint8_t client, rep, cut; } cs[] = {
+    { 0, 0, 0, 0 },     /* nothing asked: as given */
+    { 0, 1, 0, 0 },     /* 1: as given */
+    { 0, 64, 0, 64 },   /* the client asks 64 */
+    { "64", 0, 64, 64 }, /* the tester forces 64 */
+    { "1", 64, 0, 0 },  /* the tester forces none over the client's 64 */
+  };
+  unsigned j;
+  for (k = 0; k < 2; k++)
+    for (j = 0; j < sizeof cs / sizeof cs[0]; j++) {
+      n = colours_run(fam[k].family, fam[k].display, cs[j].pref, cs[j].client, &rep, &w0, &w64);
+      CHECK(rep == cs[j].rep);
+      STUB(n > 0);
+#ifdef MOST_REAL_RENDER
+      CHECK(w0 != w64); /* the cut shows in the size */
+      if (n != (cs[j].cut ? w64 : w0))
+        fprintf(stderr, "%s case %u: %u data bytes, uncut %u, 64 colours %u\n", fam[k].family, j, n, w0, w64);
+      CHECK(n == (cs[j].cut ? w64 : w0));
+#endif
+    }
+  (void)n;
+}
+
+static void t_bitmap_seg_max(void)
+{
+  unsigned l0, n0, l1, n1, l2, n2;
+  uint32_t s0, s1, s2;
+  seg_max_run(0, &l0, &n0, &s0);       /* the profile's 438 */
+  seg_max_run("400", &l1, &n1, &s1);   /* IDEmu master mode: under 497 */
+  seg_max_run("2000", &l2, &n2, &s2);  /* above the rule: no effect */
+  CHECK(s0 == 438 && s1 == 400 && s2 == 438);
+  CHECK(n0 > 1 && l0 > 438);
+  CHECK(l1 == l0 - 38);                /* the full segments are 38 bytes shorter, the header the same */
+  CHECK(n1 >= n0 && n1 * 400 >= (n0 - 1) * 438); /* the same data in more calls */
+  CHECK(l2 == l0 && n2 == n0);
+  STUB(n0 == 17 && n1 == 18);
+  /* below the smallest limit: refused, the rule stays */
+  seg_max_run("63", &l1, &n1, &s1);
+  CHECK(s1 == 438 && l1 == l0);
+}
+
 static void t_tones(void)
 {
   struct chs_guidance g = guid(CHS_MAN_TURN, CHS_DIR_RIGHT, 250, "Ringstrasse", 1);
@@ -1597,6 +1948,31 @@ static void t_profile_data(void)
   }
 }
 
+/* switch most_tx 1, most_mix on (the default): the bitmap's segments go MOST High, its framing calls on the control channel */
+static void t_bitmap_mix(void)
+{
+  struct chs_picture p;
+  struct chs_limit lim;
+  memset(&p, 0, sizeof p);
+  p.argb = g_pix;
+  wipe();
+  set_pref("family", "mini-f5x-hud");
+  set_pref("most_tx", "1");
+  cluster(0x0101, 0);
+  fake_size(F, 0x13, 250, 116);
+  CHECK(open_be() == 0);
+  run(200);
+  clear_log();
+  p.w = 248;
+  p.h = 116;
+  CHECK(B->show_bitmap(C, CHS_DISPLAY_HUD, CHS_AREA_SIDE, &p, &lim) == CHS_OK);
+  run(3000);
+  dump("bitmap mix");
+  CHECK(count("00 t1 c05:") >= 1 && count("00 t0 c05:") == 0);
+  CHECK(count("00 t0 220:") == 1 && count("00 t0 20e:") == 1 && count("00 t1 220:") == 0 && count("00 t1 20e:") == 0);
+  close_be();
+}
+
 /* a bitmap sent on type 4 and refused: the same picture again on the control channel */
 static void t_bitmap_fallback(void)
 {
@@ -1844,6 +2220,183 @@ static void t_nav_flag(void)
   unsetenv("CHS_SHM_DIR");
 }
 
+/* Type 4 over a link like the head unit's DSI one (nbtevo-carplay-advanced fix-issue46-straight-first-point): the packetizer flush
+ * after every batch, the next batch without waiting for the answers, the type decided by the answers as they come (3 refused with
+ * 0x41 or 8 s silent, none taken: failed), and the switch batch_tx1 (our own 0x300 block, type 1). A tester's MINI digital showed one
+ * picture in 10-20 s with clusterhud's waiting batches and no flush. */
+static void t_tx4_flush(void)
+{
+  char b[16];
+  struct chs_guidance g = guid(CHS_MAN_TURN, CHS_DIR_RIGHT, 250, "Ringstrasse", 1);
+  struct chs_guidance g2 = guid(CHS_MAN_TURN, CHS_DIR_LEFT, 150, "Ringstrasse", 2);
+  unsigned nb;
+  /* answered: every batch followed by its flush (the last record's function), type 4 decided by the first picture call taken */
+  wipe();
+  set_pref("family", "mini-digital");
+  cluster(0x0101, 0);
+  fake_dsi(F);
+  CHECK(open_be() == 0);
+  show(CHS_DISPLAY_CLUSTER, &g);
+  run(500);
+  dump("tx4flush");
+  nb = count("00 batch ");
+  CHECK(nb >= 1 && count("00 flush ") == nb);
+  CHECK(count(" t0 ") == 0 && count(" t1 ") == 0);
+  CHECK(get_state("most_tx_00", b, sizeof b) > 0 && b[0] == '4');
+  close_be();
+  /* answers held back (the J5's late block): the next picture goes at once, not after 3 s; released, they decide type 4 */
+  wipe();
+  set_pref("family", "mini-digital");
+  cluster(0x0101, 0);
+  fake_dsi(F);
+  F->late_batch = 1;
+  CHECK(open_be() == 0);
+  show(CHS_DISPLAY_CLUSTER, &g);
+  run(200);
+  fake_release(F); /* the size answers */
+  run(200);
+  nb = count("00 batch ");
+  CHECK(count("00 b 21d:") == 1);
+  show(CHS_DISPLAY_CLUSTER, &g2); /* the first picture's answers still held */
+  run(50);
+  CHECK(count("00 batch ") > nb && count("00 b 21d:") == 2);
+  CHECK(count(" t1 ") == 0 && get_state("most_tx_00", b, sizeof b) < 0);
+  fake_release(F);
+  run(100);
+  CHECK(get_state("most_tx_00", b, sizeof b) > 0 && b[0] == '4');
+  close_be();
+  /* never answered: kept on type 4 for 8 s after the first picture call (no 3 s fall-back), then failed */
+  wipe();
+  set_pref("family", "mini-digital");
+  cluster(0x0101, 0);
+  fake_dsi(F);
+  F->silent_batch = 1;
+  CHECK(open_be() == 0);
+  show(CHS_DISPLAY_CLUSTER, &g);
+  run(7500);
+  CHECK(count(" t1 ") == 0 && bcount("no picture call answered in 8 s") == 0);
+  run(6000);
+  CHECK(bcount("no picture call answered in 8 s") == 1);
+  close_be();
+  /* refused as not available: failed after 3 */
+  wipe();
+  set_pref("family", "mini-digital");
+  cluster(0x0101, 0);
+  fake_dsi(F);
+  F->na41_batch = 1;
+  CHECK(open_be() == 0);
+  show(CHS_DISPLAY_CLUSTER, &g);
+  run(300);
+  CHECK(bcount("3 picture calls refused as not available (0x41)") == 1);
+  close_be();
+  /* most_tx 4 forced: silence never fails it */
+  wipe();
+  set_pref("family", "mini-digital");
+  set_pref("most_tx", "4");
+  cluster(0x0101, 0);
+  fake_dsi(F);
+  F->silent_batch = 1;
+  CHECK(open_be() == 0);
+  show(CHS_DISPLAY_CLUSTER, &g);
+  run(9000);
+  CHECK(bcount("answered in 8 s") == 0 && count(" t1 ") == 0 && count("00 flush ") == count("00 batch "));
+  close_be();
+  /* batch_tx1: one block of type 1 per batch, no flush; the block of answers counts call by call */
+  wipe();
+  set_pref("family", "mini-digital");
+  set_pref("batch_tx1", "1");
+  cluster(0x0101, 0);
+  fake_dsi(F);
+  CHECK(open_be() == 0);
+  show(CHS_DISPLAY_CLUSTER, &g);
+  run(500);
+  dump("batchtx1");
+  CHECK(count("00 block ") >= 1 && count("00 flush ") == 0 && count("00 batch ") == 0);
+  CHECK(bcount("switch batch_tx1") == 1);
+  CHECK(get_state("most_tx_00", b, sizeof b) > 0 && b[0] == '4');
+  CHECK(count("00 b 21d:") >= 1);
+  close_be();
+  /* a link without a flush (UDP, HMIEmu) stays as before: no flush lines */
+  wipe();
+  set_pref("family", "mini-digital");
+  cluster(0x0101, 0);
+  CHECK(open_be() == 0);
+  show(CHS_DISPLAY_CLUSTER, &g);
+  run(500);
+  CHECK(count("00 batch ") >= 1 && count("flush") == 0);
+  close_be();
+}
+
+/* nbtevo PR #37 (FreZZZeR), in the service: another client's size question is no drawing; a late HUD's size is asked again and a
+ * late answer taken; a call that did not go out is not an echo. */
+static void t_pr37(void)
+{
+  struct chs_area_info ai;
+  struct chs_guidance g = guid(CHS_MAN_TURN, CHS_DIR_RIGHT, 250, "Ringstrasse", 1);
+  const uint8_t q1f[] = { 0, 0x1f, 1 }, q5[] = { 0, 5 }, frame_on[] = { 0, 1, 1 };
+  /* 1: getters of another client: neither the BMW navigation nor a 6WB */
+  wipe();
+  set_pref("most_tx", "0");
+  cluster(0x0101, 0);
+  fake_size(F, 5, 199, 129);
+  CHECK(open_be() == 0);
+  run(3000);
+  show(CHS_DISPLAY_HUD, &g);
+  run(1000);
+  clear_log();
+  fake_inject(0x0103, 0x0101, 0x82, 0, F_GETSIZE, MOST_OP_START_RA, q1f, sizeof q1f);
+  fake_inject(0x0103, 0x0101, 0x82, 0, F_GETSIZE, MOST_OP_START_RA, q5, sizeof q5);
+  run(100);
+  CHECK(B->factory_active(C, CHS_DISPLAY_HUD) == 0 && bcount("other client") == 0 && bcount("6WB") == 0);
+  /* a drawing call to another device's 82/00 (not the terminal we draw on): not counted either */
+  fake_inject(0x0103, 0x0155, 0x82, 0, F_SETVIS, MOST_OP_START_RA, frame_on, sizeof frame_on);
+  run(100);
+  CHECK(B->factory_active(C, CHS_DISPLAY_HUD) == 0 && bcount("other client") == 0);
+  close_be();
+  /* 2: no size answer at first: drawing is not held after the first window, asked again, the late answer taken */
+  wipe();
+  set_pref("family", "mini-f5x-hud");
+  set_pref("most_tx", "0");
+  cluster(0x0101, 0);
+  fake_size(F, 5, 126, 77);
+  F->mute_c04 = 1;
+  CHECK(open_be() == 0);
+  run(3000);
+  CHECK(bcount("no answer for the picture buffer 5's size") == 1);
+  B->area_info(C, CHS_DISPLAY_HUD, CHS_AREA_GUIDANCE, &ai);
+  CHECK(ai.source != CHS_SRC_MEASURED);
+  show(CHS_DISPLAY_HUD, &g);
+  run(500);
+  CHECK(count("21d:") >= 1); /* drawn with the guessed box meanwhile */
+  run(3000);
+  CHECK(bcount("size asked again (2 of 5)") == 1 && bcount("size asked again (3 of 5)") == 1);
+  F->mute_c04 = 0;
+  run(6000);
+  CHECK(bcount("picture buffer 5 is 126 x 77 (asked again)") == 1);
+  B->area_info(C, CHS_DISPLAY_HUD, CHS_AREA_GUIDANCE, &ai);
+  CHECK(ai.source == CHS_SRC_MEASURED);
+  run(20000);
+  CHECK(bcount("size asked again (5 of 5)") == 0); /* the series ends with the answer */
+  close_be();
+  /* 3: a call that failed at the link is no echo: the same call of BMW's right after counts as another client's */
+  wipe();
+  set_pref("family", "mini-f5x-hud");
+  set_pref("most_tx", "0");
+  cluster(0x0101, 0);
+  fake_size(F, 5, 120, 72);
+  CHECK(open_be() == 0);
+  run(3000);
+  F->fail_send = 1;
+  show(CHS_DISPLAY_HUD, &g);
+  run(300);
+  F->fail_send = 0;
+  clear_log();
+  fake_inject(0x2000, 0x0101, 0x82, 0, F_SETVIS, MOST_OP_START_RA, frame_on, sizeof frame_on);
+  run(50);
+  CHECK(bcount("other client on 82/00: 2000") == 1);
+  close_be();
+}
+
 int main(void)
 {
   const char *h = getenv("CLUSTERHUD_HOME");
@@ -1870,6 +2423,7 @@ int main(void)
   T(t_golden_tx4);
 #endif
   T(t_fallback);
+  T(t_tx4_flush);
   T(t_pacing);
   T(t_registry);
   T(t_handles);
@@ -1881,6 +2435,8 @@ int main(void)
   T(t_sel_poll);
   T(t_nav_flag);
   T(t_bitmap);
+  T(t_bitmap_seg_max);
+  T(t_bitmap_colours);
   T(t_tones);
   T(t_limits);
   T(t_bar);
@@ -1888,10 +2444,12 @@ int main(void)
   T(t_clear_helper);
   T(t_caps_levels);
   T(t_profile_data);
+  T(t_bitmap_mix);
   T(t_bitmap_fallback);
   T(t_measure_order);
   T(t_null_parity);
   T(t_outline);
+  T(t_pr37);
   printf("%d checks, %d failed\n", g_checks, g_fail);
   return g_fail ? 1 : 0;
 }

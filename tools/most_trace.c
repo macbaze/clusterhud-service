@@ -6,7 +6,7 @@
  *     family    a MOST profile: mini-f5x-hud, mini-digital, bmw-6wa, bmw-6wb, generic-most
  *     maneuver  straight, left, right, slight-left, slight-right, sharp-left, sharp-right, uturn, keep-left, keep-right,
  *               roundabout, arrive
- *     -x        transmission type (switch most_tx: 0, 1 or 4; default: what the family starts with)
+ *     -x        transmission type (switch most_tx: 0..4; default: what the family starts with)
  *     -d        the display (default: the first the family serves)
  *     -n        night
  *     -c        the clear after it as well

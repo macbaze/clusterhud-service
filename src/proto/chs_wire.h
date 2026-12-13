@@ -69,7 +69,7 @@ struct chs_m_bitmap {
   uint8_t  display, area, format, flags;
   int16_t  x, y;
   uint16_t w, h;
-  uint8_t  slot, remove; uint16_t reserved;
+  uint8_t  slot, remove; uint8_t colours, reserved; /* colours: chs_bitmap.colours (0.5.9; zero from older clients) */
   uint32_t stride;
   uint32_t frame;  /* the shared file's sequence number this message is about */
   uint32_t bytes;

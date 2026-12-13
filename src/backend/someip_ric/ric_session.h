@@ -36,5 +36,9 @@ void     ric_session_hook(void (*on_open)(void *user), void *user);
 /* Where the cluster's display sink points (the selection of B009 event 8001: 0 HUD, 1 cluster; 0xFF unknown). Used
  * for navi_here on either-or families. Set by the picture-in-picture back end. */
 void     ric_session_sink(uint8_t selection);
+/* The size the cluster's display sink asked for on display d (B009 event 8001). Each family with a sink has its own
+ * sizes (g30-high: cluster 620x313, HUD 277x160; supra-mid: cluster 460x237), so a size that exactly one profile has
+ * names the family (MEASURED) when no `family` pref decided it. Set by the picture-in-picture back end. */
+void     ric_session_sink_size(uint8_t display, uint16_t w, uint16_t h);
 
 #endif

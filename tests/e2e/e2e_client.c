@@ -86,6 +86,8 @@ static int probe(chs_t *c, uint8_t d, uint8_t a, struct chs_bitmap_info *bi) {
   return rc;
 }
 
+static uint8_t g_pic_colours; /* chs_bitmap.colours of the next send_pic */
+
 /* sends one picture; prints "<tag> rc=<final> limit=<what>:<limit>:<asked>" */
 static int send_pic(chs_t *c, const char *tag, uint8_t d, uint8_t a, int x, int y, int w, int h, uint8_t flags,
                     uint32_t *pix) {
@@ -94,7 +96,7 @@ static int send_pic(chs_t *c, const char *tag, uint8_t d, uint8_t a, int x, int 
   int rc, i, refused;
   memset(&b, 0, sizeof b);
   b.x = (int16_t)x; b.y = (int16_t)y; b.w = (uint16_t)w; b.h = (uint16_t)h;
-  b.format = CHS_PIX_ARGB8888; b.flags = flags; b.pixels = pix;
+  b.format = CHS_PIX_ARGB8888; b.flags = flags; b.pixels = pix; b.colours = g_pic_colours;
   for (i = 0; i < 1000; i++) {
     rc = chs_bitmap(c, d, a, &b);
     if (rc != CHS_E_BUSY && rc != CHS_E_PENDING) break;
@@ -131,7 +133,9 @@ static int cmd_bitmap(chs_t *c) {
   for (i = 0; (size_t)i < n; i++) pix[i] = 0xFF2080E0u;
 
   send_pic(c, "nominal", d, a, bi.nominal.x, bi.nominal.y, bi.nominal.w, bi.nominal.h, 0, pix);
+  g_pic_colours = 64; /* the client's colour count reaches the back end */
   send_pic(c, "extended", d, a, bi.extended.x, bi.extended.y, bi.extended.w, bi.extended.h, CHS_BMP_EXTENDED, pix);
+  g_pic_colours = 0;
   /* one pixel beyond the smallest origin the unit takes */
   send_pic(c, "beyond_x", d, a, bi.x_min - 1, bi.extended.y, bi.extended.w, bi.extended.h, CHS_BMP_EXTENDED, pix);
   /* one pixel wider than the nominal box */

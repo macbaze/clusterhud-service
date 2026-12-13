@@ -5,8 +5,8 @@
 #   plugin/libclusterhud-draw.a   the drawing helpers (src/draw) that apps link in; the service does not
 # Same method as nbtevo-carplay-advanced/build.sh: clang for armv7-none-eabi,
 # ld.lld, empty soname stand-ins in out/stubs instead of the unit's libraries.
-# Rules: docs/BUILD_RULES.md. Needs clang (ARM target), ld.lld and an objdump that
-# reads ARM ELF (llvm-objdump). Nothing is installed by this script.
+# Rules: docs/BUILD_RULES.md. Needs the pinned LLVM of toolchain.txt (clang with the ARM target,
+# ld.lld, llvm-objdump; LLVM=<prefix>). Nothing is installed by this script.
 set -e
 cd "$(dirname "$0")"
 # EntryNav2 / Entry Evo (Linux): its own script, same rules (docs/ENTRYNAV2.md)
@@ -17,30 +17,15 @@ B=out/target
 die() { echo "build.sh: $*" >&2; exit 1; }
 
 # ---- tools ---------------------------------------------------------------
-command -v clang >/dev/null 2>&1 || die "clang not found (needs a clang with the ARM target)"
+# One pinned upstream LLVM (toolchain.txt): clang, ld.lld, llvm-objdump, llvm-nm. LLVM=<prefix> picks it (default: Homebrew's, /usr/lib/llvm-N, PATH).
+. ./toolchain.sh
 echo 'int chs_probe(void){return 0;}' > /tmp/chs-probe-$$.c
-clang -target armv7-none-eabi -ffreestanding -nostdlib -c /tmp/chs-probe-$$.c -o /tmp/chs-probe-$$.o 2>/dev/null \
+"$CC" -target armv7-none-eabi -ffreestanding -nostdlib -c /tmp/chs-probe-$$.c -o /tmp/chs-probe-$$.o 2>/dev/null \
   || { rm -f /tmp/chs-probe-$$.*; die "this clang cannot compile for armv7-none-eabi"; }
 rm -f /tmp/chs-probe-$$.*
 
-LLD=${LLD:-}
-if [ -z "$LLD" ]; then
-  for c in $(command -v ld.lld 2>/dev/null) $HOME/.rustup/toolchains/*/lib/rustlib/*/bin/gcc-ld/ld.lld; do
-    [ -x "$c" ] && { LLD=$c; break; }
-  done
-fi
-[ -n "$LLD" ] && [ -x "$LLD" ] || die "ld.lld not found (install LLVM lld, or set LLD=/path/to/ld.lld; a rustup toolchain has one under lib/rustlib/*/bin/gcc-ld)"
-
-OBJDUMP=${OBJDUMP:-}
-if [ -z "$OBJDUMP" ]; then
-  for c in llvm-objdump /opt/homebrew/opt/llvm/bin/llvm-objdump /usr/local/opt/llvm/bin/llvm-objdump objdump; do
-    p=$(command -v "$c" 2>/dev/null) && { OBJDUMP=$p; break; }
-  done
-fi
-[ -n "$OBJDUMP" ] || die "llvm-objdump not found (needs one that reads ARM ELF, set OBJDUMP=)"
-
 CF=(-target armv7-none-eabi -march=armv7-a -mfloat-abi=soft -ffreestanding -fPIC -Os -mno-unaligned-access
-    -fno-exceptions -fno-rtti -nostdlib -Wall -Wextra -Werror -Iinclude -Isrc/proto -Isrc/backend -Isrc/svc)
+    -fno-exceptions -fno-rtti -nostdlib -nostdinc++ -Wall -Wextra -Werror -Iinclude -Isrc/proto -Isrc/backend -Isrc/svc)
 CC_FLAGS=(-std=gnu99)
 # No system headers: the sources include src/port/chs_port.h, which declares what they use (BUILD_RULES rule 10).
 LD=("$LLD" -shared -z max-page-size=4096 -z common-page-size=4096 -z norelro -z noseparate-code --no-rosegment
@@ -50,7 +35,7 @@ mkdir -p out/stubs "$OUT" "$B"
 
 # ---- soname stand-ins: the link only needs the libraries' names ---------------
 echo > out/stubs/empty.c
-clang "${CF[@]}" -Wno-everything -x c -c out/stubs/empty.c -o out/stubs/empty.o
+"$CC" "${CF[@]}" -Wno-everything -x c -c out/stubs/empty.c -o out/stubs/empty.o
 "${LD[@]}" -soname libc.so.3 -o out/stubs/libc.so.3 out/stubs/empty.o
 LIBS=(-Lout/stubs -l:libc.so.3)
 
@@ -64,7 +49,9 @@ LIBS=(-Lout/stubs -l:libc.so.3)
 VERIFIED_IMPORTS=" __get_errno_ptr _exit calloc chmod clock_gettime close closedir devctl dlopen dlsym fcntl fdatasync free getenv
  getpid kill lseek malloc memcpy memmove memset mkdir mmap msync munmap open opendir pathmgr_symlink pathmgr_unlink pipe
  pthread_create pthread_detach read readdir rename sleep snprintf spawn spawnl spawnle strcmp strlen strtol sync sysmgr_reboot
- unlink usleep write "
+ unlink usleep write sigemptyset sigfillset waitpid "
+# sigemptyset sigfillset waitpid: imports of iDriveDeck's released libShiftDeck.so (it starts its workers with spawn() the same
+# way, src/client/spawn.c), which runs in cars; all three are exports of the unit's libc.so.3.
 
 # ---- helpers --------------------------------------------------------------------
 # compile every source of the given directories into $B/<soname>/..., echo the object list
@@ -83,8 +70,8 @@ compile() { # soname extra-defines... -- dirs...
       o=$B/$so/${f%.*}.o
       mkdir -p "$(dirname "$o")"
       case "$f" in
-        *.c)   clang "${CF[@]}" "${CC_FLAGS[@]}" "${defs[@]}" -c "$f" -o "$o" ;;
-        *.cpp) clang "${CF[@]}" "${defs[@]}" -c "$f" -o "$o" ;;
+        *.c)   "$CC" "${CF[@]}" "${CC_FLAGS[@]}" "${defs[@]}" -c "$f" -o "$o" ;;
+        *.cpp) "$CC" "${CF[@]}" "${defs[@]}" -c "$f" -o "$o" ;;
       esac
       objs+=("$o")
     done
@@ -138,7 +125,7 @@ for pair in most:most_hudterm ric:someip_ric pip:someip_pip; do
 done
 # backends_target.c is a file, not a directory: build it by itself
 mkdir -p "$B/svc/src/backend"
-clang "${CF[@]}" "${CC_FLAGS[@]}" "${DEFS[@]}" -c src/backend/backends_target.c -o "$B/svc/src/backend/backends_target.o"
+"$CC" "${CF[@]}" "${CC_FLAGS[@]}" "${DEFS[@]}" -c src/backend/backends_target.c -o "$B/svc/src/backend/backends_target.o"
 BE_OBJ=("$B/svc/src/backend/backends_target.o")
 compile svc "${DEFS[@]}" -- src/svc src/profile src/maneuver src/render src/port "${BE[@]:1}"
 [ ${#objs[@]} -gt 0 ] || die "src/svc has no sources yet"
@@ -176,7 +163,7 @@ for t in tools/target/*.c; do
   [ -f "$t" ] || continue
   n=$(basename "$t" .c | tr _ -)
   mkdir -p "$B/tools"
-  clang "${CF[@]}" "${CC_FLAGS[@]}" -c "$t" -o "$B/tools/$n.o"
+  "$CC" "${CF[@]}" "${CC_FLAGS[@]}" -c "$t" -o "$B/tools/$n.o"
   compile client -- src/client src/maneuver src/port
   "${LD[@]}" -soname "lib$n.so" -o "$OUT/lib$n.so" "$B/tools/$n.o" "${objs[@]}" "${LIBS[@]}"
   check5 "$OUT/lib$n.so"

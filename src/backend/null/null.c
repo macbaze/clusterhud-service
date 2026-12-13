@@ -404,8 +404,8 @@ static int null_show_bitmap(void *ctx, uint8_t d, uint8_t a, const struct chs_pi
          p->h, ext, (unsigned)L.what, (int)L.limit, (int)L.asked);
     return CHS_E_TOO_BIG;
   }
-  nlog(n, "show_bitmap d=%u a=%u x=%d y=%d w=%u h=%u flags=%u bytes=%u ext=%d", d, a, p->x, p->y, p->w, p->h,
-       (unsigned)p->flags, (unsigned)(p->stride * (uint32_t)p->h), ext);
+  nlog(n, "show_bitmap d=%u a=%u x=%d y=%d w=%u h=%u flags=%u bytes=%u ext=%d colours=%u", d, a, p->x, p->y, p->w, p->h,
+       (unsigned)p->flags, (unsigned)(p->stride * (uint32_t)p->h), ext, (unsigned)p->colours);
   return CHS_OK;
 }
 

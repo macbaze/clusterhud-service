@@ -3,6 +3,8 @@
  * Every call the back end sends is written to a text log, one line each:
  *     "<inst> t<tx> <fkt>:<hex data>"            a single call (inst 00 / 02, tx 0 / 1 / 4)
  *     "<inst> batch <n>"                         a type 4 batch, followed by its n records as "<inst> b <fkt>:<hex>"
+ *     "<inst> flush <fkt>"                       the packetizer flush (fake_dsi: a link like the head unit's DSI one)
+ *     "<inst> block <n>"                         batch_tx1: the batch as one type 1 0x300 block, its records as "<inst> b ..."
  * With print set the lines also go to stdout. The scripted cluster answers each call with ResultAck (ImageGetSize from a size
  * table, the F54's 0 x 0 for other handles), or stays silent, refuses batches, answers busy, refuses chosen functions.
  */
@@ -28,11 +30,18 @@ struct fake {
   uint8_t refuse_batch;           /* answer 0x300 / a batch with ErrorAck (0x300, 41) */
   uint8_t silent_batch;           /* batches go unanswered (a unit whose MOST High is not carried), single calls are answered */
   uint8_t silent_tx1;             /* type 1 calls go unanswered (no MOST High at all): the fall-back goes on to type 0 */
+  uint8_t na41_batch;             /* a batch's records are refused one by one with ErrorAck 0x41 (function not available) */
+  uint8_t late_batch;             /* a batch's answers are held until fake_release() (the J5 sends its block late) */
+  struct fake_rx late[256];
+  unsigned nlate;
+  uint32_t flushes;
   uint8_t c04_refuse41_tx0;       /* ImageGetSize at type 0 refused with 0x41 (MINI digital) */
   uint8_t busy_n;                 /* the next n answers: Error 0x40 busy */
   uint16_t refuse_fkt;            /* refuse calls of this function ... */
   uint8_t refuse_n;               /* ... this many times (0xFF: always) */
   uint16_t refuse_h_lo, refuse_h_hi; /* refuse every call but ImageGetSize on handles lo..hi (handles a 6WB does not have) */
+  uint8_t mute_c04;               /* ImageGetSize not answered (a HUD that starts late) */
+  uint8_t fail_send;              /* every call fails at the link (returns -1, nothing goes out) */
   uint8_t echo;                   /* our calls come back as the head unit's node 0x2000 sends them */
   uint8_t hmi_echo;               /* ... are seen by the HMI only (the F54 over DSI): queued in hq for the test to forward (SEEN) */
   struct { uint8_t inst, n; uint16_t fkt; uint32_t full, hash; uint8_t d[32]; } hq[256];
@@ -109,6 +118,7 @@ static void answer(struct fake *f, uint8_t inst, uint16_t fkt, const uint8_t *d,
     fake_push(f, host, self, MOST_FB_HUD, inst, fkt, MOST_OP_ERRORACK, 1, a, 3);
     return;
   }
+  if (fkt == F_GETSIZE && f->mute_c04) return;
   if (fkt == F_GETSIZE && n >= 2) {
     uint16_t h = (uint16_t)(d[0] << 8 | d[1]), w = 0, ht = 0;
     unsigned i, k = 0;
@@ -151,6 +161,12 @@ static int fake_send(struct most_link *l, uint16_t dst, uint8_t fb, uint8_t inst
   struct fake *f = (struct fake *)l;
   char head[16];
   (void)dst, (void)op;
+  if (f->fail_send) return -1;
+  if (fb != MOST_FB_HUD) { /* another FBlock (KombiSelection): logged with its FBlock and op, not answered */
+    snprintf(head, sizeof head, "fb%02x.%02x op%u tx%u", fb, inst, op, tx);
+    hexline(f, head, fkt, d, n);
+    return 0;
+  }
   snprintf(head, sizeof head, "%02x t%u", inst, tx);
   hexline(f, head, fkt, d, n);
   f->calls++;
@@ -184,6 +200,38 @@ static int fake_send_batch(struct most_link *l, uint16_t dst, uint8_t inst, cons
     i += 4 + (uint32_t)(rec[i + 2] << 8 | rec[i + 3]);
     k++;
   }
+  if (l->batch_tx1) { /* one block, answered with one block: the single answers (answer()) as its records */
+    static uint8_t a[2 + 64 * 24];
+    uint32_t an = 2;
+    snprintf(head, sizeof head, "%02x block %u\n", inst, k);
+    flog(f, head);
+    i = 0;
+    while (i + 4 <= n) {
+      uint32_t len = (uint32_t)(rec[i + 2] << 8 | rec[i + 3]);
+      uint16_t fkt = (uint16_t)(rec[i] << 4 | rec[i + 1] >> 4);
+      unsigned q0 = f->qn, j;
+      snprintf(head, sizeof head, "%02x b", inst);
+      hexline(f, head, fkt, rec + i + 4, len);
+      answer(f, inst, fkt, rec + i + 4, len, 4);
+      for (j = q0; j < f->qn; j++) {
+        struct fake_rx *r = &f->q[(f->qh + j) & 511];
+        if (an + 4 + r->n <= sizeof a) {
+          a[an] = (uint8_t)(r->fkt >> 4);
+          a[an + 1] = (uint8_t)((r->fkt & 15) << 4 | r->op);
+          a[an + 2] = 0;
+          a[an + 3] = (uint8_t)r->n;
+          memcpy(a + an + 4, r->d, r->n);
+          an += 4 + r->n;
+        }
+      }
+      f->qn = q0; /* the single answers go only inside the block */
+      i += 4 + len;
+    }
+    a[0] = (uint8_t)((an - 2) >> 8);
+    a[1] = (uint8_t)(an - 2);
+    fake_push(f, l->host_of[inst == 2], l->self, MOST_FB_HUD, inst, F_BATCH, MOST_OP_RESULTACK, 1, a, an);
+    return 0;
+  }
   snprintf(head, sizeof head, "%02x batch %u\n", inst, k);
   flog(f, head);
   f->batches++;
@@ -214,14 +262,56 @@ static int fake_send_batch(struct most_link *l, uint16_t dst, uint8_t inst, cons
   while (i + 4 <= n) {
     uint32_t len = (uint32_t)(rec[i + 2] << 8 | rec[i + 3]);
     uint16_t fkt = (uint16_t)(rec[i] << 4 | rec[i + 1] >> 4);
+    unsigned q0 = f->qn;
     snprintf(head, sizeof head, "%02x b", inst);
     hexline(f, head, fkt, rec + i + 4, len);
     f->records++;
+    if (f->na41_batch) {
+      uint8_t a[3] = { len > 0 ? rec[i + 4] : 0, len > 1 ? rec[i + 5] : 0, 0x41 };
+      fake_push(f, l->host_of[inst == 2], l->self, MOST_FB_HUD, inst, fkt, MOST_OP_ERRORACK, 1, a, 3);
+      i += 4 + len;
+      continue;
+    }
+    if (f->late_batch) { /* the answer goes to the held list instead of the queue */
+      answer(f, inst, fkt, rec + i + 4, len, 4);
+      while (f->qn > q0 && f->nlate < 256) {
+        f->late[f->nlate++] = f->q[(f->qh + f->qn - 1) & 511];
+        f->qn--;
+      }
+      i += 4 + len;
+      continue;
+    }
     if (f->echo) fake_push(f, 0x2000, l->host_of[inst == 2], MOST_FB_HUD, inst, fkt, MOST_OP_START_RA, 1, rec + i + 4, len);
     answer(f, inst, fkt, rec + i + 4, len, 4);
     i += 4 + len;
   }
   return 0;
+}
+
+static int fake_flush(struct most_link *l, uint16_t dst, uint8_t inst, uint16_t fkt)
+{
+  struct fake *f = (struct fake *)l;
+  char head[32];
+  (void)dst;
+  snprintf(head, sizeof head, "%02x flush %03x\n", inst, fkt);
+  flog(f, head);
+  f->flushes++;
+  return 0;
+}
+
+/* the link behaves as the head unit's DSI one: the packetizer flush after a batch, batches not waited for as a whole */
+void fake_dsi(struct fake *f)
+{
+  f->link.flush = fake_flush;
+  f->link.batch_async = 1;
+}
+
+/* the held answers (late_batch) arrive now */
+void fake_release(struct fake *f)
+{
+  unsigned i;
+  for (i = 0; i < f->nlate && f->qn < 512; i++) f->q[(f->qh + f->qn++) & 511] = f->late[i];
+  f->nlate = 0;
 }
 
 static int fake_poll(struct most_link *l, struct most_rx *rx)

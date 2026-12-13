@@ -192,7 +192,9 @@ struct chs_bitmap_info {
   uint8_t  supported;        /* 0: no bitmaps here, the rest is zero */
   uint8_t  source;           /* CHS_SRC_* of the boxes below */
   uint8_t  native_format;    /* CHS_PIX_* the unit takes; the service converts */
-  uint8_t  colours;          /* colours left after conversion, 0 = all */
+  uint8_t  colours;          /* a cut the service forces on every picture whatever chs_bitmap.colours asks (a tester's pref
+                                bmp_colours), 0 = none: each picture is cut as its chs_bitmap.colours asks (0 = as given,
+                                within native_format: ARGB1555 keeps 32768); 0 everywhere since 0.5.9 without the pref */
   uint8_t  transparency;     /* 1: alpha 0 shows what is underneath */
   uint8_t  replaces;         /* 1: a new picture replaces the old one, no layering */
   uint8_t  most_tx;          /* transmission type bitmaps go out with, 0xFF n/a */
@@ -408,13 +410,17 @@ struct chs_bitmap {
   uint8_t  format;      /* CHS_PIX_ARGB8888 */
   uint8_t  flags;       /* CHS_BMP_* */
   uint8_t  slot;        /* 0 unless chs_bitmap_info.slots > 1 */
-  uint8_t  reserved;
+  uint8_t  colours;     /* 2..255: the service median-cuts the picture to that many colours before coding (a smaller picture,
+                           bands on smooth ones); 0 or 1: no cut, the colours as given (0.5.9; the reserved byte before, so
+                           older clients send 0). A tester's pref bmp_colours overrides it, see chs_bitmap_info.colours */
   uint32_t stride;      /* bytes per row, 0 = w * 4 */
   const void *pixels;   /* NULL removes the picture */
 };
 
 /* Never cropped silently: outside the box or over a byte limit is
- * CHS_E_TOO_BIG. CHS_E_BUSY while the previous picture is still going out. */
+ * CHS_E_TOO_BIG. CHS_E_BUSY while the service has not read the previous
+ * picture yet; a picture taken while the unit still sends an older one waits
+ * (the newest replaces it) and is never refused for that. */
 int chs_bitmap(chs_t *c, uint8_t display, uint8_t area, const struct chs_bitmap *b);
 
 #define CHS_VID_KEYFRAME 0x01u

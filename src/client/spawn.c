@@ -23,6 +23,11 @@ int chs_spawn_service(void)
   if (p < 0) return -1;
   if (p == 0) {
     int fd;
+    long top = sysconf(_SC_OPEN_MAX);
+    /* only stdin, stdout and stderr go to the service: the app's sockets must not live on in it (a worker's lease socket held
+     * by the service locked the worker out of its own gateway: iDriveDeck ShiftDeck in IDEmu) */
+    if (top < 64 || top > 4096) top = 4096;
+    for (fd = 3; fd < top; fd++) close(fd);
     setsid();
     fd = open("/dev/null", O_RDONLY);
     if (fd >= 0) { dup2(fd, 0); if (fd > 2) close(fd); }
@@ -94,11 +99,14 @@ int chs_spawn_service(void)
 
 #define CHS_DEFAULT_HOME CHS_HOME_DEFAULT
 
-/* The head unit: the way nbtevo-carplay-advanced starts its helpers (rghook.c rg_watch_once, rghook.c:1353-1378, which is
- * known to work in the car): spawnle(P_NOWAITO, "/bin/ksh", "ksh", "-c", <script>, 0, envp) with a script that runs
+/* The head unit: started like nbtevo-carplay-advanced's helpers, but with spawn() and an explicit descriptor map (below) (rghook.c rg_watch_once, rghook.c:1353-1378, which is
+ * known to work in the car, used spawnle(P_NOWAITO, "/bin/ksh", "ksh", "-c", <script>, 0, envp)) with a script that runs
  *   LD_PRELOAD=<lib> /bin/cat < /dev/null > /dev/null 2>&1
- * P_NOWAITO: the child is not ours to wait for and outlives the app. /bin/cat is only a host process: the preload's
- * constructor runs the service and ends the process (src/svc/main_preload.c). Static buffers: no heap. The directory goes into
+ * spawnle hands every descriptor of the app on to ksh and the service, and an app's sockets then live on in the service: in IDEmu
+ * (MINI F54) iDriveDeck's ShiftDeck worker lost its own gateway lease socket and HSFZ connection to the service it started.
+ * spawn() with a map of three descriptors (all /dev/null) gives the child only those, as iDriveDeck's plugin starts its
+ * workers; signals as there: the defaults, nothing blocked. The child is ours now: chs_spawn_reap() collects it once it ends. /bin/cat is only a host process: the preload's
+ * constructor runs the service and ends the process (src/svc/main_qnx.c or src/svc/main_preload.c for entrynav2). Static buffers: no heap. The directory goes into
  * the script in single quotes, so a quote in it is refused (the default is used).
  *
  * The environment: the app's own values of the names below, never all of it (the app's LD_PRELOAD must not reach the service).
@@ -106,6 +114,7 @@ int chs_spawn_service(void)
  * which loads only with the unit's LD_LIBRARY_PATH ("most: ... not found", nothing drawn); with mm-ipod's LD_LIBRARY_PATH and DSI
  * variables the same service found the HUD at once. Without an LD_LIBRARY_PATH in the app the default below is used. */
 static char g_script[512];
+static int g_child;
 static char g_envbuf[2048];
 static char *g_envp[16];
 
@@ -167,8 +176,32 @@ int chs_spawn_service(void)
   n = put(g_script, n, (int)sizeof g_script, "/libclusterhud-svc.so' /bin/cat < /dev/null > /dev/null 2>&1");
   if (n >= (int)sizeof g_script - 1) return -1; /* cut short: do not run half a command */
   build_env();
-  if (spawnle(P_NOWAITO, "/bin/ksh", "ksh", "-c", g_script, (char *)0, g_envp) == -1) return -1;
+  {
+    static char a0[] = "ksh", a1[] = "-c";
+    char *argv[4];
+    int fds[3], null = open("/dev/null", O_RDWR), pid;
+    struct chs_inheritance inh;
+    if (null < 0) return -1;
+    fds[0] = fds[1] = fds[2] = null;
+    memset(&inh, 0, sizeof inh);
+    inh.flags = CHS_SPAWN_SIGMASK_SIGDEF;
+    sigfillset(&inh.sigdefault);
+    sigemptyset(&inh.sigmask);
+    argv[0] = a0;
+    argv[1] = a1;
+    argv[2] = g_script;
+    argv[3] = 0;
+    pid = spawn("/bin/ksh", 3, fds, &inh, argv, g_envp);
+    close(null);
+    if (pid == -1) return -1;
+    g_child = pid;
+  }
   return 0;
+}
+
+void chs_spawn_reap(void)
+{
+  if (g_child > 0 && waitpid(g_child, 0, WNOHANG) != 0) g_child = 0;
 }
 
 #endif

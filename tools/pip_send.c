@@ -2,7 +2,8 @@
  * someip-pip back end, for N seconds. Host tool.
  *
  *   pip_send [-f family] [-a ip:port] [-s ip:port] [-d ip:port] [-o ip:port] [-t seconds] [-r fps] [-m metres] [-q]
- *     -f   family profile (default g30-high)
+ *     -f   family profile (default g30-high); -f '' sets no `family` pref, as a unit without one: the back ends then
+ *          measure the family (the display sink's size) or fall back to generic-someip
  *     -a   B006 guidance service (CHS_RIC_ADDR; an HMIEmu run: its announced `tcp` port for 30502)
  *     -s   B009 display sink (CHS_PIP_SINK; HMIEmu: the `tcp` port for 30503)
  *     -d   SOME/IP-SD (CHS_PIP_SD; HMIEmu: its `sd_port`)
@@ -73,7 +74,7 @@ static void t_log(int level, const char *fmt, ...)
 }
 static int t_pref(const char *k, char *v, unsigned n)
 {
-  if (!strcmp(k, "family")) { snprintf(v, n, "%s", g_family); return 0; }
+  if (!strcmp(k, "family") && g_family[0]) { snprintf(v, n, "%s", g_family); return 0; }
   return -1;
 }
 static void t_changed(void *core, uint32_t what) { (void)core; (void)what; }
@@ -175,8 +176,8 @@ int main(int argc, char **argv)
     }
     if ((int32_t)(now - next_print) >= 0) {
       pip_get_stats(&ps);
-      printf("%7.2f  sink %s %ux%u answered %u | session %s guiding %u | output %s%s%s | frames %u (id %u) refused %u\n",
-             now / 1000.0, ps.selection == 1 ? "cluster" : ps.selection == 0 ? "HUD" : "-", (unsigned)ps.sink_w,
+      printf("%7.2f  family %s | sink %s %ux%u answered %u | session %s guiding %u | output %s%s%s | frames %u (id %u) refused %u\n",
+             now / 1000.0, ric_session_profile() ? ric_session_profile()->family : "-", ps.selection == 1 ? "cluster" : ps.selection == 0 ? "HUD" : "-", (unsigned)ps.sink_w,
              (unsigned)ps.sink_h, (unsigned)ps.answered, ric_session_ready() ? "open" : "no",
              (unsigned)ric_session_guiding(), ps.out_name, ps.out_state == 1 ? "" : " NOT AVAILABLE: ",
              ps.out_state == 1 ? "" : ps.out_why, (unsigned)ps.frames, (unsigned)ps.frame_id, (unsigned)refused);

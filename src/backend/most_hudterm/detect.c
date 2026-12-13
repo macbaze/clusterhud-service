@@ -173,6 +173,8 @@ void detect_step(struct most_ctx *c)
   }
 }
 
+static void measure_late(struct most_ctx *c, struct most_term *t, uint16_t h, uint16_t w, uint16_t ht);
+
 void detect_on_size(struct most_ctx *c, struct most_term *t, uint16_t h, uint16_t w, uint16_t ht)
 {
   if (h == pic_of("bmw-6wa")) t->pic5 = (uint32_t)w << 16 | ht;
@@ -193,7 +195,8 @@ void detect_on_size(struct most_ctx *c, struct most_term *t, uint16_t h, uint16_
     t->meas_w = w;
     t->meas_ht = ht;
     t->meas_ok = 1;
-  }
+  } else
+    measure_late(c, t, h, w, ht);
   if (t->bmp_meas == 1 && w && ht) {
     uint16_t surf = 0;
     if (t->disp < CHS_DISPLAYS) {
@@ -282,39 +285,43 @@ void fit_box(struct most_ctx *c, struct most_term *t, uint32_t w, uint32_t h)
 }
 
 /* ImageGetSize on the picture buffer, in the F54's form [handle] and the 6WB's [handle][01] (a cluster refuses the form it does
- * not take); 2 s for an answer. */
-void measure_start(struct most_ctx *c, struct most_term *t)
+ * not take). A series (FreZZZeR, nbtevo PR #37: a HUD that starts late answered nothing to the one question at the service's start,
+ * and its box stayed the guess): the first ask waits up to 2 s with drawing held, as before; when it is not answered, up to 4 more
+ * go 1, 2, 5 and 10 s later without holding anything, and an answer that comes late is still taken until the terminal's picture
+ * buffer changes (a new series: other handles, the terminal at another device). */
+static const uint16_t kMeasGap[4] = { 1000, 2000, 5000, 10000 };
+
+static void measure_ask(struct most_ctx *c, struct most_term *t)
 {
   uint8_t f[3];
-  t->measure_due = 0;
-  t->measuring = 1;
-  t->meas_h = t->map.bufA;
-  t->meas_ok = 0;
-  t->meas_err = 0;
-  t->meas_ms = 0;
-  f[0] = (uint8_t)(t->map.bufA >> 8);
-  f[1] = (uint8_t)t->map.bufA;
+  f[0] = (uint8_t)(t->meas_h >> 8);
+  f[1] = (uint8_t)t->meas_h;
   f[2] = 1;
   term_call(c, t, F_GETSIZE, f, 2, MOST_TX_TERM, 0);
   term_call(c, t, F_GETSIZE, f, 3, MOST_TX_TERM, 0);
   term_end_group(t);
 }
 
-void measure_step(struct most_ctx *c, struct most_term *t)
+void measure_start(struct most_ctx *c, struct most_term *t)
 {
-  uint32_t now = most_now(c);
-  if (!t->measuring) return;
-  if (!term_idle(t)) return;
-  if (!t->meas_ms) t->meas_ms = now | 1u;
-  if (!t->meas_ok && t->meas_err < 2 && chs_since(now, t->meas_ms) < 2000) return;
-  t->measuring = 0;
-  if (!t->meas_ok) {
-    most_log(c, 1, "most: 82/%02x: %s for the picture buffer %u's size: the box stays", t->inst,
-             t->meas_err ? "refused" : "no answer", (unsigned)t->meas_h);
-    return;
-  }
-  most_log(c, 1, "most: 82/%02x picture buffer %u is %u x %u", t->inst, (unsigned)t->meas_h, (unsigned)t->meas_w,
-           (unsigned)t->meas_ht);
+  t->measure_due = 0;
+  t->measuring = 1;
+  t->meas_h = t->map.bufA;
+  t->meas_ok = 0;
+  t->meas_err = 0;
+  t->meas_ms = 0;
+  t->meas_tries = 1;
+  t->meas_listen = 1;
+  t->meas_next = 0;
+  measure_ask(c, t);
+}
+
+static void measure_apply(struct most_ctx *c, struct most_term *t)
+{
+  t->meas_listen = 0;
+  t->meas_next = 0;
+  most_log(c, 1, "most: 82/%02x picture buffer %u is %u x %u%s", t->inst, (unsigned)t->meas_h, (unsigned)t->meas_w,
+           (unsigned)t->meas_ht, t->meas_tries > 1 || !t->measuring ? " (asked again)" : "");
   if (c->set6wb && t->inst != 2) return; /* the 6WB plane has its own mapping: the profile's 221 x 158 */
   /* the whole buffer is what a drawing may use (chs_area_info.width / height); sizes fit_box would not use are not taken either */
   if (t->meas_w >= 24 && t->meas_ht >= 24 && t->meas_w <= 1023 && t->meas_ht <= 1023 &&
@@ -324,4 +331,47 @@ void measure_step(struct most_ctx *c, struct most_term *t)
     most_changed(c, CHS_CHG_CAPS);
   }
   fit_box(c, t, t->meas_w, t->meas_ht);
+  if (t->shown) t->redraw_due = 1; /* the kept drawing again, in the new box */
+}
+
+/* a size answer outside the first window: taken when it is a usable size of the buffer the series asks about */
+static void measure_late(struct most_ctx *c, struct most_term *t, uint16_t h, uint16_t w, uint16_t ht)
+{
+  if (!t->meas_listen || t->measuring || t->meas_ok || h != t->meas_h || h != t->map.bufA) return;
+  if (w < 24 || ht < 24 || w > 1023 || ht > 1023) return;
+  t->meas_w = w;
+  t->meas_ht = ht;
+  t->meas_ok = 1;
+  measure_apply(c, t);
+}
+
+void measure_step(struct most_ctx *c, struct most_term *t)
+{
+  uint32_t now = most_now(c);
+  if (!t->measuring) {
+    if (!t->meas_listen || t->meas_ok || !t->meas_next || chs_since(now, t->meas_next) < 0 || !term_idle(t)) return;
+    if (t->meas_h != t->map.bufA || !t->host) {
+      t->meas_listen = 0;
+      t->meas_next = 0;
+      return;
+    }
+    t->meas_tries++;
+    t->meas_next = t->meas_tries < 5 ? (now + kMeasGap[t->meas_tries - 1]) | 1u : 0;
+    most_log(c, 1, "most: 82/%02x: the picture buffer %u's size asked again (%u of 5)", t->inst, (unsigned)t->meas_h,
+             (unsigned)t->meas_tries);
+    measure_ask(c, t);
+    return;
+  }
+  if (!term_idle(t)) return;
+  if (!t->meas_ms) t->meas_ms = now | 1u;
+  if (!t->meas_ok && t->meas_err < 2 && chs_since(now, t->meas_ms) < 2000) return;
+  if (!t->meas_ok) {
+    t->measuring = 0;
+    t->meas_next = (now + kMeasGap[0]) | 1u;
+    most_log(c, 1, "most: 82/%02x: %s for the picture buffer %u's size: the box stays for now (asked again up to 4 times)",
+             t->inst, t->meas_err ? "refused" : "no answer", (unsigned)t->meas_h);
+    return;
+  }
+  measure_apply(c, t);
+  t->measuring = 0;
 }

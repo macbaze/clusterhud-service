@@ -21,7 +21,7 @@ For the people who write apps for BMW / MINI / Toyota NBT Evo head units and wan
 
 Header: `include/clusterhud.h`. Either of:
 
-- **Link `libclusterhud.so`** (made by `./build.sh` into `plugin/libclusterhud.so`; it carries its own hidden `__aeabi_mem*` helpers and links against `libc.so.3` only; the socket functions are looked up in `libsocket.so.3` at run time). Install it next to your own libraries and link or `dlopen` it.
+- **Link `libclusterhud.so`** (made by `./build.sh` into `plugin/libclusterhud.so`; it carries its own hidden `__aeabi_mem*` helpers and links against `libc.so.3` only; the socket functions are looked up in `libsocket.so.3` at run time). Install it next to your own libraries and link or `dlopen` it. An app that `dlopen`s it carries no clusterhud code at all and stays as it was when the library or the service is missing (iDriveDeck's ShiftDeck worker, below). `make` builds the same library for the computer as `out/host/libclusterhud.so`, so such an app's host tests can load the real client.
 - **Compile the client in** (what nbtevo-carplay-advanced does for its CarPlay adapter): these sources, nothing else, with `-Iinclude -Isrc/proto -Isrc/port`:
 
   ```
@@ -279,7 +279,9 @@ int fit_picture(chs_t *c, uint8_t display, uint8_t area, unsigned want_w, unsign
 }
 ```
 
-Then send ARGB8888 pixels with `chs_bitmap(c, display, area, &(struct chs_bitmap){ .x = x, .y = y, .w = w, .h = h, .format = CHS_PIX_ARGB8888, .flags = flags, .pixels = rgba })`. `CHS_E_BUSY` means the previous picture is still going out: drop this one, do not queue. `bi.ms_per_picture` tells how often a picture can change; a car that takes 2 s per picture is not a video screen.
+Then send ARGB8888 pixels with `chs_bitmap(c, display, area, &(struct chs_bitmap){ .x = x, .y = y, .w = w, .h = h, .format = CHS_PIX_ARGB8888, .flags = flags, .pixels = rgba })`. `CHS_E_BUSY` only means the service has not read the previous picture from the shared file yet: drop this one and send whatever is newest at your next step, do not queue. While the unit is still sending an older picture the service takes yours anyway and keeps it as the one waiting (one waits, the newest replaces it, as with drawings); being busy is never reported as `REFUSED`. `bi.ms_per_picture` tells how often a picture can change; a car that takes 2 s per picture is not a video screen.
+
+**Colours are yours to choose.** `chs_bitmap.colours` (2..255) asks the service to median-cut the picture to that many colours before it codes it; 0 (or 1) sends the colours as given, converted to the unit's `native_format` (ARGB1555 keeps 32768). Fewer colours make a smaller C05 on flat pictures but band smooth ones (the MINI F5x HUD, car 2026-12-09: a 248 x 116 map took about the same time in 8, 64, 128 colours and uncut, and 8 banded), so ask for a cut only for flat pictures, or cut yourself when you need a palette kept between pictures (as the CarPlay plugin's HUD map does) and send 0. A tester's pref `bmp_colours` overrides what you ask; `bi.colours` then says to how many (0: nothing forced, your count applies). The field was `reserved` up to 0.5.6, when the MINI profiles cut every picture to 8 colours; a client that zeroes the struct sends 0 there.
 
 ## Priority
 
@@ -295,6 +297,8 @@ Urgency is for events that cannot wait, not for staying on screen. Set it with `
 ## Lifecycle rules
 
 - **`chs_open`** never blocks. If nothing answers on 127.0.0.1:42890 the library starts the service once (from `$CLUSTERHUD_HOME`, default `/var/opt/hmi/data/rw/clusterhud`) and keeps trying; the service exits by itself 60 s after its last session.
+- **The service holds none of your descriptors**: the library starts it with stdin, stdout and stderr only (on the unit `spawn()` with a descriptor map, on a computer the child closes the rest), so your sockets and lock ports stay yours alone.
+- **Emulators**: a MOST bridge that drops long messages (IDEmu's master mode loses MOST messages of 497 bytes and more on channel 25) needs the service preference `bmp_seg_max` (e.g. `400`), which holds every C05 picture segment to that many bytes; see `ARCHITECTURE.md` and `FAMILIES.md`. A car needs nothing.
 - **Poll at least once a second** (`chs_poll`; or wait on `chs_fd()`). It receives answers and events, sends the heartbeat and resends your state after a restart. Three seconds of silence release all your areas.
 - **Events**: `OWNED` (shown), `PREEMPTED` (someone else took it, your state is kept), `RESUMED`, `FACTORY`, `CAPS_CHANGED` (ask `chs_caps` again), `RESTARTED` (service came back; the library already resent your claims and latest content), `REFUSED` (a content call was refused after it was acknowledged; `detail` is `-(CHS_E_*)`). An app that does not care can ignore all of them; log them, it is the best debugging tool there is.
 - **Service restart** costs you nothing: new `epoch`, the library says HELLO again and resends. Do not re-send anything yourself on `RESTARTED`.
@@ -379,6 +383,18 @@ A plugin inside the HMI process (HmiMain3D) that has a DSI client of the MOST se
 - Each process polls its own session at least once a second, even when it has nothing to send.
 - Claim `CHS_AREA_SIDE` with `CHS_KIND_DRAWING` on the displays you want; on a unit that takes no drawings the claim is refused (`CHS_E_UNSUPPORTED`) and you show nothing there. On cars where SIDE and MAP are the same surface (`area.shares`) a picture and a drawing exclude each other.
 - Take the drawing down with `chs_draw(c, display, area, NULL)` when you stop measuring.
+
+#### Example: iDriveDeck ShiftDeck
+
+iDriveDeck's ShiftDeck (a fork, branch `clusterhud-shiftdeck`: `source/native/src/workers/shift_hud.c`, `shift_strip.c`, `shift_light.c`, `shift_gear.c`, `source/native/src/common/clusterhud_bind.c`, `source/docs/CLUSTERHUD.md`) is a gauges client that draws its own picture and sends it through the bitmap path; it has no MOST writer of its own:
+
+- The worker process that reads RPM and speed from the DME is the one session (`"shiftdeck"`). The HMI plugin only starts it, with a switch, so the other users of the same worker (LaunchDeck) never open a session.
+- It asks `chs_caps` and claims, with `CHS_KIND_BITMAP`, the HUD's `SIDE` area if it takes pictures, else the HUD's `MAP`; on `mini-digital`, whose only picture surface is the cluster's junction view, the cluster's `MAP`. A car with no picture surface gets nothing.
+- One picture: gear, shift bar and RPM figure on black, 248 x 72 where the box from `chs_bitmap_probe` takes it, 356 x 96 on the MINI digital cluster, centred in the nominal box. It has at most 8 colours of its own and asks no cut (`colours` 0); the service encodes it (0x83 rle16 on the MINI units, blue first on the digital cluster). `tests/render/test_shiftdeck_c05.c` checks the 0x83 bytes against HMIEmu's `hudterm.rle16` of the same picture.
+- Pacing: no timer. It keeps only the newest state (RPM in 100 RPM steps, gear, colour, bar) and calls `chs_bitmap` every loop (about 20 ms) when the state differs from the last picture the service took; `CHS_E_BUSY` means the previous picture is still going out, and the next try carries whatever is newest then. The same picture is never sent twice. A reading older than 750 ms takes the picture down (`pixels = NULL`), as does the end of the run, followed by `chs_close`.
+- It runs only when `$CLUSTERHUD_HOME/libclusterhud-svc.so` exists. It opens `libclusterhud.so` with `dlopen` (its own plugin folder, then the service home), resolves the eight functions it uses, and gives up for the run when the service has not answered within 10 s.
+- Its host tests run the worker against `out/host/libclusterhud.so`, the real service and the `null` back end: with `CHS_NULL_FAMILY=mini-f5x-hud` the log shows `show_bitmap d=1 a=1 ... w=248 h=72`, with `mini-digital` `show_bitmap d=0 a=2 ... w=356 h=96`, then `clear` when the worker ends. Not run on a head unit yet.
+- iDriveDeck's desktop installer puts the service in only when the user ticks its head-up display option (off by default), and follows the install rule below with one addition: `users/shiftdeck` holds the version it put in, and uninstalling removes the service only when no other app is registered and that version is still the installed one.
 
 ### A video source
 
@@ -483,7 +499,7 @@ out/host/clusterhud-svc &
 cat $CHS_SHM_DIR/clusterhud-null.log          # every call the service would have made to the car
 ```
 
-Use a free port of your own (never the default 42890 in tests) and temporary directories. `CHS_NULL_FAMILY` plays another car (`mini-f5x-hud` takes drawings, `g30-high` takes guidance data only, `bmw-6wb`, ...; the log shows `show_drawing` or `show_guidance` accordingly), and the file `$CHS_SHM_DIR/clusterhud-null-factory` (`cluster`, `hud`, `both`) plays BMW's own output, so you can see your app being pre-empted and resumed. `tools/demo_nav.c` (guidance data and a `chsd_guidance` drawing) and `tools/demo_gauge.c` (a `chsd_widgets` drawing) are longer examples that take the same steps; link them as in the Makefile (`libclusterhud-draw.a`, then `libclusterhud.a`, with the C++ driver).
+An app that `dlopen`s the library points its loader at `out/host/libclusterhud.so` instead of linking `libclusterhud.a` (`tests/shared/run.sh` does this). Use a free port of your own (never the default 42890 in tests) and temporary directories. `CHS_NULL_FAMILY` plays another car (`mini-f5x-hud` takes drawings, `g30-high` takes guidance data only, `bmw-6wb`, ...; the log shows `show_drawing` or `show_guidance` accordingly), and the file `$CHS_SHM_DIR/clusterhud-null-factory` (`cluster`, `hud`, `both`) plays BMW's own output, so you can see your app being pre-empted and resumed. `tools/demo_nav.c` (guidance data and a `chsd_guidance` drawing) and `tools/demo_gauge.c` (a `chsd_widgets` drawing) are longer examples that take the same steps; link them as in the Makefile (`libclusterhud-draw.a`, then `libclusterhud.a`, with the C++ driver).
 
 ## A complete adapter to read
 

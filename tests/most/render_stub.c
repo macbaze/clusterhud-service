@@ -91,6 +91,11 @@ WEAK int chs_c05_rle16(const struct chs_picture *p, uint8_t colours, uint8_t *ou
   (void)colours, (void)scratch;
   return fake_c05(p, out, max);
 }
+WEAK int chs_c05_rle16x(const struct chs_picture *p, uint8_t colours, uint8_t bgr, uint8_t *out, uint32_t max, uint8_t *scratch)
+{
+  (void)colours, (void)bgr, (void)scratch;
+  return fake_c05(p, out, max);
+}
 WEAK int chs_c05_rle32(const struct chs_picture *p, uint8_t *out, uint32_t max, uint8_t *scratch)
 {
   (void)scratch;

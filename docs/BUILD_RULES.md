@@ -4,7 +4,7 @@ Two builds of the same sources.
 
 ## Host build (computer)
 
-- `make` builds `out/host/clusterhud-svc`, `out/host/libclusterhud.a`, the tools and the tests with the system C compiler. `make test` runs every test.
+- `make` builds `out/host/clusterhud-svc`, `out/host/libclusterhud.a`, `out/host/libclusterhud.so` (the client for apps that `dlopen` it), the tools and the tests with the system C compiler. `make test` runs every test.
 - C99 for the client and the core; the back ends moved from nbtevo-carplay-advanced may stay C++ (no runtime features, see below).
 - Environment on a computer: `CHS_PORT` (UDP port), `CHS_SHM_DIR` (instead of `/dev/shmem`), `CLUSTERHUD_HOME` (prefs), `CHS_NULL_FAMILY`, `CHS_NULL_FACTORY` (null back end).
 - Tests never use the default port or `/dev/shmem`; each test takes a free port and a temporary directory.
@@ -16,9 +16,11 @@ QNX 6.5, ARMv7, two nodes. No vendor SDK is needed; the build is the one nbtevo-
 
 ```
 clang -target armv7-none-eabi -march=armv7-a -mfloat-abi=soft -ffreestanding -fPIC -Os
-      -mno-unaligned-access -fno-exceptions -fno-rtti -nostdlib
+      -mno-unaligned-access -fno-exceptions -fno-rtti -nostdlib -nostdinc++
 ld.lld -shared --allow-shlib-undefined   (against soname stand-ins for libc.so.3)
 ```
+
+The tools are one pinned upstream LLVM (`toolchain.txt`, sourced by `build.sh` through `toolchain.sh`; `LLVM=<prefix>`; another version stops the build). Never Apple's clang or a rustup lld.
 
 Everything that goes to the unit follows these rules:
 

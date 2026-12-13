@@ -186,6 +186,19 @@ void term_load_state(struct most_ctx *c, struct most_term *t)
     if (hide[i] && hide[i] < 0x10000) t->hide[t->n_hide++] = (uint16_t)hide[i];
 }
 
+/* The type one call goes with (switch most_mix, on by default; 0 = off): while the terminal is on a MOST High type, only the segments of a
+ * bitmap (CALL_BMP) take it; the small calls (polygons, texts, frame switches, the bar) go on the control channel, call by call, as
+ * the BMW navigation and Wayglass send them (MOST High only for ImageAddBitmap). Car 2026-12-10, F54 with most_tx 1: the arrow came
+ * seconds late. Not for a family that refuses type 0 (CHS_QUIRK_NO_TX0), and not while type 1 is on probation (the first call
+ * answered on it decides it, then the mix starts); with the switch most_tx it mixes at once. */
+uint8_t term_call_tx(const struct most_ctx *c, const struct most_term *t, uint8_t tx, uint8_t flags)
+{
+  if (!MOST_TX_HIGH(tx) || !c->tx_mix || (flags & CALL_BMP)) return tx;
+  if (c->pref_tx < 0 && t->tx_state != TXS_OK) return tx;
+  if (c->prof && (c->prof->quirks & CHS_QUIRK_NO_TX0)) return tx;
+  return 0;
+}
+
 uint8_t term_tx(const struct most_ctx *c, const struct most_term *t)
 {
   if (c->pref_tx >= 0) return (uint8_t)c->pref_tx;
@@ -246,30 +259,64 @@ int term_idle(const struct most_term *t)
 }
 
 /* ---- our calls, for telling them from another client's (hud.h isOurs) ----------------------------------------------------- */
-/* Our calls come back to every subscriber with the head unit's node address as the source (0x2000, not our client's): a call equal
- * (function and payload) to one of the last ones we sent is ours, not the BMW navigation (like NBT-AAD's RecentCalls). 256 of
- * them (1.3.2; 32 before): one picture can be more than 32 calls, and a late echo of its first ones looked like another client. */
-void note_sent(struct most_ctx *c, uint16_t fkt, const uint8_t *d, uint32_t n, const uint8_t *ext, uint32_t ext_n)
+/* Our calls come back to every subscriber with the head unit's node address as the source (0x2000, shared by the service and BMW's
+ * navigation), and copies of the cluster's answers to them reach other devices (CHS_M_SEEN): a call equal (terminal, function and
+ * payload) to one of the last 256 we sent is ours, not the BMW navigation (like NBT-AAD's RecentCalls; one picture can be more than
+ * 32 calls). The terminal is the request's destination, or the answer's source (an answer comes from the cluster). */
+static unsigned note_sent(struct most_ctx *c, const struct most_term *t, const struct most_call *call)
 {
   uint32_t h = 2166136261u, i;
   unsigned k = c->recent_n & 255u;
-  for (i = 0; i < n; i++) h = (h ^ d[i]) * 16777619u;
-  for (i = 0; i < ext_n; i++) h = (h ^ ext[i]) * 16777619u;
-  c->recent[k].fkt = fkt;
-  c->recent[k].n = (uint16_t)(n + ext_n);
+  for (i = 0; i < call->n; i++) h = (h ^ call->d[i]) * 16777619u;
+  for (i = 0; i < call->ext_n; i++) h = (h ^ call->ext[i]) * 16777619u;
+  c->recent[k].fkt = call->fkt;
+  c->recent[k].n = (uint16_t)(call->n + call->ext_n);
+  c->recent[k].dst = t->host;
+  c->recent[k].inst = t->inst;
   c->recent[k].h = h;
   c->recent[k].t = most_now(c) | 1u;
   c->recent_n++;
+  return k;
 }
 
-int is_ours(struct most_ctx *c, uint16_t fkt, uint32_t hash, uint32_t n)
+/* A call that did not go out cannot come back as an echo: its entry would make the same call of another client (the BMW
+ * navigation) within 5 s look like ours (FreZZZeR, nbtevo PR #37). */
+static void unnote(struct most_ctx *c, unsigned k)
+{
+  c->recent[k & 255u].t = 0;
+}
+
+/* Only calls that change what the terminal shows count as another client drawing; getters (ImageGetSize 0xC04 and the like) do
+ * not. Another client's size question on 0x1f made the service take a 6WA for a 6WB, and one on another handle paused our picture
+ * as a warning over it (FreZZZeR, nbtevo PR #37: its list). */
+static int changes_hud(uint16_t fkt)
+{
+  switch (fkt) {
+  case 0x200: case 0x203: case 0x204: case 0x20E: case 0x210: case 0x218: case 0x219: case 0x21B: case 0x21C: case 0x21D:
+  case 0x21E: case 0x21F: case 0x220: case 0x227: case 0x229: case 0x22B: case 0xC03: case 0xC05: case 0xC06: case 0xC07:
+  case 0xC09:
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+/* direct: our own link delivered rx (the echo comes once). Then an echo of our frame's SetVisibility uses its entry up: BMW's navigation
+ * can send the same call from the same node address right after ours, and that one must count as its own (PR 3). Not for messages
+ * forwarded by another process: there one call of ours comes as its echo and again as copies of the cluster's answer. */
+static int is_ours(struct most_ctx *c, const struct most_term *t, const struct most_rx *rx, int direct)
 {
   uint32_t now = most_now(c);
+  uint16_t host = rx->op <= 8 ? rx->dst : rx->src; /* a request goes to the terminal's host, an answer comes from it */
   unsigned i;
   for (i = 0; i < 256; i++)
-    if (c->recent[i].t && c->recent[i].fkt == fkt && c->recent[i].n == (uint16_t)n && c->recent[i].h == hash &&
-        chs_since(now, c->recent[i].t) < 5000)
+    if (c->recent[i].t && c->recent[i].dst == host && c->recent[i].inst == rx->inst &&
+        c->recent[i].fkt == rx->fkt && c->recent[i].n == rx->full && c->recent[i].h == rx->hash &&
+        chs_since(now, c->recent[i].t) < 5000) {
+      if (direct && rx->op <= 8 && rx->fkt == F_SETVIS && rx->n == 3 && (uint16_t)(rx->d[0] << 8 | rx->d[1]) == t->map.frame)
+        c->recent[i].t = 0;
       return 1;
+    }
   return 0;
 }
 
@@ -285,9 +332,56 @@ static int send_single(struct most_ctx *c, struct most_term *t, const struct mos
     memcpy(c->tmp + k->n, k->ext, k->ext_n);
     p = c->tmp;
   }
-  note_sent(c, k->fkt, k->d, k->n, k->ext, k->ext_n);
-  t->sent++;
-  return c->link->send(c->link, t->host, MOST_FB_HUD, t->inst, k->fkt, MOST_OP_START_RA, p, n, tx);
+  {
+    unsigned r = note_sent(c, t, k);
+    int rc;
+    t->sent++;
+    rc = c->link->send(c->link, t->host, MOST_FB_HUD, t->inst, k->fkt, MOST_OP_START_RA, p, n, tx);
+    if (rc < 0) unnote(c, r);
+    return rc;
+  }
+}
+
+static void tx4_reset(struct most_term *t)
+{
+  t->tx4_first_ms = 0;
+  t->tx4_taken = 0;
+  t->tx4_na = 0;
+}
+
+static int is_pic_call(uint16_t fkt)
+{
+  return fkt == F_POLYGON || fkt == F_REMOVEALL || fkt == F_SWITCHVIS;
+}
+
+/* CHS_QUIRK_KOMBI_NAV (MINI digital, unit 6690): its junction view 0x13 and guidance frames show only while the cluster's
+ * KombiSelection is "navigation" (0x0400). The head unit sets it with E0/0 702 Set, exactly 2 bytes, big-endian 04 00: the
+ * graphics unit hands it to its function processor (link 1B36), which sends KombiSelection back (link 1A1D; HMIEmu, read from the
+ * 6690 / 668e images and run 2026-12-12). 00 04 takes the view away. Without it the pictures draw only when the cluster happens to
+ * be in its navigation view (tester's MINI digital: the sample video ran twice out of many). Sent before the first call of a
+ * picture run (a C05, polygon or buffer swap queued; not the set-up) and again every 30 s while pictures go (the driver or the cluster may switch the view). Switch kombi_nav 0: never. */
+static void kombi_nav(struct most_ctx *c, struct most_term *t, uint32_t now)
+{
+  static const uint8_t nav[2] = { 0x04, 0x00 };
+  if (!c->prof || !(c->prof->quirks & CHS_QUIRK_KOMBI_NAV) || c->knav_off || !t->host || !c->link || !c->link->send) return;
+  if (t->knav_ms && chs_since(now, t->knav_ms) < 30000) return;
+  { /* only for pictures: the terminal's set-up at the service's start leaves the cluster's view alone */
+    uint16_t i;
+    for (i = 0; i < t->qn; i++) {
+      uint16_t f = q_at(t, i)->fkt;
+      if (f == F_BITMAP || f == F_POLYGON || f == F_SWITCHVIS) break;
+    }
+    if (i == t->qn) return;
+  }
+  if (!t->knav_ms) most_log(c, 0, "most: %04x: the cluster's navigation view selected (E0/0 702 Set 0400) before our pictures", t->host);
+  t->knav_ms = now | 1u;
+  c->link->send(c->link, t->host, MOST_FB_KOMBI, 0, F_KOMBISEL, MOST_OP_SET, nav, 2, 0);
+}
+
+/* type 4 decided by the answers as they come (a batch_async link, see most_int.h) */
+static int tx4_async(const struct most_ctx *c, const struct most_term *t)
+{
+  return c->link->batch_async && !c->link->batch_tx1 && t->tx == 4 && t->tx_state == TXS_PROBE && c->pref_tx < 0;
 }
 
 static void tx_ok(struct most_ctx *c, struct most_term *t)
@@ -307,6 +401,7 @@ static void tx_failed(struct most_ctx *c, struct most_term *t, const char *why)
   char name[24];
   t->inf.kind = INF_NONE;
   t->qn = 0;
+  tx4_reset(t);
   if (c->pref_tx >= 0) {
     most_log(c, 0, "most: 82/%02x: batch %s; type %d forced by the switch most_tx, kept", t->inst, why, c->pref_tx);
     return;
@@ -368,7 +463,7 @@ static unsigned send_batch(struct most_ctx *c, struct most_term *t)
     memcpy(r + len + 4, k->d, k->n);
     if (k->ext_n) memcpy(r + len + 4 + k->n, k->ext, k->ext_n);
     len += 4 + dn;
-    note_sent(c, k->fkt, k->d, k->n, k->ext, k->ext_n);
+    f->rk[taken] = (uint8_t)note_sent(c, t, k);
     f->fk[taken] = k->fkt;
     taken++;
     if (k->flags & CALL_END) break;
@@ -384,7 +479,23 @@ static unsigned send_batch(struct most_ctx *c, struct most_term *t)
   f->busy = 0;
   f->answered = 0;
   f->sent_ms = most_now(c);
-  c->link->send_batch(c->link, t->host, t->inst, r, len);
+  if (c->link->send_batch(c->link, t->host, t->inst, r, len) < 0) {
+    unsigned i;
+    for (i = 0; i < taken; i++) unnote(c, f->rk[i]);
+  }
+  /* the packetizer flush right after the batch's calls: the J5 sends them now, not at its timer (most_int.h, link_dsi.c) */
+  if (c->link->flush && !c->link->batch_tx1) c->link->flush(c->link, t->host, t->inst, f->fk[taken - 1]);
+  if (c->link->batch_async && !c->link->batch_tx1) {
+    /* not waited for as a whole: the next batch goes now; on probation the answers decide as they come (term_pump) */
+    unsigned i;
+    if (tx4_async(c, t) && !t->tx4_first_ms)
+      for (i = 0; i < taken; i++)
+        if (is_pic_call(f->fk[i])) {
+          t->tx4_first_ms = f->sent_ms ? f->sent_ms : 1;
+          break;
+        }
+    f->kind = INF_NONE;
+  }
   return taken;
 }
 
@@ -395,17 +506,40 @@ static void pop(struct most_term *t)
   t->qn--;
 }
 
+int term_wait_left(struct most_ctx *c, struct most_term *t)
+{
+  const struct most_inflight *f = &t->inf;
+  int32_t e;
+  if (!c->pref_wait || !t->host || f->kind != INF_SINGLE || f->answered || t->qn < 2) return -1;
+  if (f->tx == 1 && t->tx_state == TXS_PROBE && c->pref_tx < 0) return -1; /* type 1 on probation waits for its answer */
+  e = chs_since(most_now(c), f->sent_ms);
+  return e >= (int32_t)c->pref_wait ? 0 : (int)(c->pref_wait - e);
+}
+
 /* Sends what the pacing allows now. Never waits. */
 void term_pump(struct most_ctx *c, struct most_term *t)
 {
   unsigned budget = 64;
   uint32_t now = most_now(c);
-  uint16_t pace = t->pace_ms ? t->pace_ms : 300;
+  uint16_t pace = c->pref_wait ? c->pref_wait : t->pace_ms ? t->pace_ms : 300;
   if (!t->host || !c->link->registered) return;
+  if (tx4_async(c, t)) {
+    /* type 4 on probation over DSI (issue #46 branch, txSwitch): a picture call taken decides it; 3 refused as not available (0x41)
+     * or none answered in 8 s, and none taken, fail it */
+    if (t->tx4_taken) {
+      tx_ok(c, t);
+    } else if (t->tx4_na >= 3) {
+      tx_failed(c, t, "3 picture calls refused as not available (0x41)");
+      return;
+    } else if (t->tx4_first_ms && chs_since(now, t->tx4_first_ms) >= MOST_TX4_SILENT_MS) {
+      tx_failed(c, t, "no picture call answered in 8 s");
+      return;
+    }
+  }
   while (budget--) {
     struct most_inflight *f = &t->inf;
     if (f->kind == INF_SINGLE) {
-      if (f->answered && f->busy && f->retries < 5) {
+      if (f->answered && f->busy && f->retries < 5 && !c->pref_wait) { /* call_wait: an answer may be the previous call's */
         /* 0x40 busy: the same call again, up to 5 times 10 ms apart (altscreen-showui "#pace ack") */
         if (chs_since(now, f->ans_ms) < 10) return;
         f->retries++;
@@ -429,7 +563,9 @@ void term_pump(struct most_ctx *c, struct most_term *t)
           return;
         }
       }
-      if (f->answered || chs_since(now, f->sent_ms) >= pace) {
+      if (f->answered || chs_since(now, f->sent_ms) >= pace ||
+          (c->pref_b2b && f->fkt == F_REMOVEALL && t->qn >= 2 && q_at(t, 1)->fkt == F_BITMAP)) {
+        /* bmp_b2b: the clear's answer is not waited for (it comes while the picture is on its way and is ignored) */
         f->kind = INF_NONE;
         pop(t);
         continue;
@@ -463,6 +599,7 @@ void term_pump(struct most_ctx *c, struct most_term *t)
     if (t->tx_state == TXS_FAILED) { /* NO_TX0: type 4 tried again after 10 s (nothing is queued while it failed) */
       if (chs_since(now, t->tx_fail_ms) < 10000) return;
       t->tx_state = TXS_PROBE;
+      tx4_reset(t);
       t->redraw_due = 1;
       most_changed(c, CHS_CHG_CAPS);
     }
@@ -476,9 +613,10 @@ void term_pump(struct most_ctx *c, struct most_term *t)
       t->bs.active = 0;
       return;
     }
+    kombi_nav(c, t, now);
     {
       struct most_call *k = q_at(t, 0);
-      uint8_t tx = k->tx == MOST_TX_TERM ? term_tx(c, t) : k->tx;
+      uint8_t tx = k->tx == MOST_TX_TERM ? term_call_tx(c, t, term_tx(c, t), k->flags) : k->tx;
       if (tx == 4 && k->tx == MOST_TX_TERM && !(k->flags & CALL_SINGLE) && k->n + k->ext_n <= MOST_REC_MAX) {
         send_batch(c, t);
         return; /* one batch at a time, its answers pace the next */
@@ -510,6 +648,10 @@ static void on_answer(struct most_ctx *c, struct most_term *t, const struct most
   uint8_t code = rx->n >= 3 ? rx->d[2] : rx->n >= 1 ? rx->d[0] : 0;
   if (rx->op == MOST_OP_RESULTACK) t->answers++;
   if (err) t->refused++;
+  if (tx4_async(c, t) && is_pic_call(rx->fkt)) {
+    if (rx->op == MOST_OP_RESULTACK) t->tx4_taken++;
+    else if (err && code == 0x41) t->tx4_na++;
+  }
   if (f->kind == INF_SINGLE && rx->fkt == f->fkt && !f->answered) {
     f->answered = 1;
     f->ans_ms = most_now(c);
@@ -574,6 +716,26 @@ static void observe(struct most_ctx *c, const struct most_rx *rx, int direct)
   if (rx->fb != MOST_FB_HUD) return;
   t = term_of_inst(c, rx->inst);
   if (!t) return;
+  if (c->link->batch_tx1 && direct && rx->dst == self && rx->src != self && rx->fkt == F_BATCH && rx->n >= 2 &&
+      rx->op != MOST_OP_ERRORACK &&
+      rx->op != MOST_OP_ERROR) {
+    /* batch_tx1: the unit answers our block with a block (0x300): length u16, then records [fkt << 4 | op u16][length u16][data],
+     * each counted as a single answer (issue #46 branch c610c54) */
+    const uint8_t *r = rx->d + 2, *e = rx->d + rx->n;
+    while (r + 4 <= e) {
+      struct most_rx a = *rx;
+      uint16_t rn = (uint16_t)(r[2] << 8 | r[3]);
+      if (r + 4 + rn > e) break;
+      a.fkt = (uint16_t)(r[0] << 4 | r[1] >> 4);
+      a.op = (uint8_t)(r[1] & 15);
+      a.d = r + 4;
+      a.n = rn;
+      a.full = rn;
+      if (a.op == MOST_OP_RESULTACK || a.op == MOST_OP_ERRORACK || a.op == MOST_OP_ERROR) on_answer(c, t, &a);
+      r += 4 + rn;
+    }
+    return;
+  }
   if (direct && rx->dst == self && rx->src != self &&
       (rx->op == MOST_OP_RESULTACK || rx->op == MOST_OP_ERRORACK || rx->op == MOST_OP_ERROR))
     on_answer(c, t, rx);
@@ -596,8 +758,8 @@ static void observe(struct most_ctx *c, const struct most_rx *rx, int direct)
   if (rx->op == MOST_OP_RESULTACK && rx->src != self && rx->dst != self && rx->normal && rx->fkt == F_SETTEXT && rx->n >= 2)
     text_seen(t, (uint16_t)(rx->d[0] << 8 | rx->d[1]), most_now(c));
   /* another client (the BMW navigation) drawing */
-  if (rx->op <= 8 && rx->src != self && rx->normal &&
-      ((rx->fkt >= 0x200 && rx->fkt <= 0x22B) || (rx->fkt >= 0xC03 && rx->fkt <= 0xC09)) && !is_ours(c, rx->fkt, rx->hash, rx->full)) {
+  if (rx->op <= 8 && rx->src != self && rx->normal && changes_hud(rx->fkt) && t->host && rx->dst == t->host &&
+      !is_ours(c, t, rx, direct)) { /* to the terminal we draw on (PR #37) */
     if (t->slot == 0 && rx->n >= 2) {
       uint16_t h = (uint16_t)(rx->d[0] << 8 | rx->d[1]);
       if (h >= 0x18 && h <= 0x35) c->seen6wb = 1; /* 6WB: the F54's end at 0x17 */
@@ -613,9 +775,8 @@ static void observe(struct most_ctx *c, const struct most_rx *rx, int direct)
    * BMW navigation's client on the F06, issue #28; 0101>205a), never a request. One answer is one call, so the same rules count
    * them. Copies of answers to our own calls reach other devices too (F54 2026-12-02: 204 / 219 / 21B, 0101>201f, data equal to
    * our call's): is_ours() drops those like our echoes. Answers to us (dst = our device) are never another client's. */
-  else if (!direct && rx->op == MOST_OP_RESULTACK && rx->src != self && rx->dst != self && rx->normal &&
-           ((rx->fkt >= 0x200 && rx->fkt <= 0x22B) || (rx->fkt >= 0xC03 && rx->fkt <= 0xC09)) &&
-           !is_ours(c, rx->fkt, rx->hash, rx->full))
+  else if (!direct && rx->op == MOST_OP_RESULTACK && rx->src != self && rx->dst != self && rx->normal && changes_hud(rx->fkt) &&
+           t->host && rx->src == t->host && !is_ours(c, t, rx, 0))
     factory_on_foreign(c, t, rx);
 }
 

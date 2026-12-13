@@ -51,6 +51,7 @@ struct pip_ctx {
   uint8_t *frame;      /* PIP_FRAME_BYTES */
   uint32_t *scratch;   /* PIP_MAX_W * PIP_MAX_H */
   struct pip_stats st;
+  uint32_t sum_next, sum_frames;   /* the 30 s summary line */
 };
 
 static struct pip_ctx g_pip;
@@ -99,14 +100,48 @@ static int pip_available(struct pip_ctx *p, uint8_t d)
          !((p->factory >> d) & 1u) && ric_session_guiding();
 }
 
+static const char *pip_sel_name(uint8_t sel)
+{
+  return sel == PIP_SEL_CLUSTER ? "cluster" : sel == PIP_SEL_HUD ? "HUD" : "none yet";
+}
+
+/* every condition of pip_available() for the display the sink is on: what keeps the map area from being available */
+static void pip_log_why(struct pip_ctx *p)
+{
+  const struct chs_profile *pr = pip_prof();
+  uint8_t d = pip_display_of(p->sel);
+  PLOG(p, 1, "pip: map area %s on the %s: family %s with a video sink there %s, output %s %s%s%s, sink switch answered %s, "
+       "BMW navigation %s, our guidance on the cluster %s",
+       d < CHS_DISPLAYS && pip_available(p, d) ? "AVAILABLE" : "not available", pip_sel_name(p->sel), pr ? pr->family : "-",
+       d < CHS_DISPLAYS && pip_area(d) ? "yes" : "NO", p->st.out_name, p->out_state == 1 ? "ready" : "NOT READY",
+       p->out_state == 1 ? "" : ": ", p->out_state == 1 ? "" : p->st.out_why, p->answered ? "yes" : "NO",
+       d < CHS_DISPLAYS && ((p->factory >> d) & 1u) ? "HOLDS IT" : "idle", ric_session_guiding() ? "yes" : "NO");
+}
+
 static void pip_caps_check(struct pip_ctx *p)
 {
   uint8_t a = (uint8_t)((pip_available(p, 0) ? 1 : 0) | (pip_available(p, 1) ? 2 : 0) | (p->reached ? 4 : 0) |
                         (p->sel == PIP_SEL_CLUSTER ? 8 : 0) | (p->sel == PIP_SEL_HUD ? 16 : 0));
   if (a != p->avail_last) {
     p->avail_last = a;
+    if (p->reached) pip_log_why(p);
     pip_changed(p, CHS_CHG_CAPS);
   }
+}
+
+/* every 30 s once the sink was reached: sink, map area, what was played and what the output made of it */
+static void pip_summary(struct pip_ctx *p, uint32_t now)
+{
+  char out[160];
+  if (pip_since(now, p->sum_next) < 0) return;
+  p->sum_next = now + 30000u;
+  if (!p->reached) return;
+  pip_out_report(out, sizeof out);
+  PLOG(p, 1, "pip: 30 s: sink %s %ux%u (%s), playing %s, %u frames (%u in 30 s), %u dropped, resource %s | output %s: %s",
+       pip_sel_name(p->sel), (unsigned)p->sink_w, (unsigned)p->sink_h, p->state == PS_CONNECTED ? "connected" : "not connected",
+       p->playing ? "yes" : "no", (unsigned)p->st.frames, (unsigned)(p->st.frames - p->sum_frames), (unsigned)p->st.frames_dropped,
+       p->res_ok ? "set" : "not set", p->st.out_name, out);
+  p->sum_frames = p->st.frames;
 }
 
 /* ---- B006: resource and element ---------------------------------------- */
@@ -233,6 +268,7 @@ static void pip_on_event(struct pip_ctx *p, const struct ric_msg *m)
     p->st.selection = sel;
     p->st.sink_w = w;
     p->st.sink_h = h;
+    ric_session_sink_size(pip_display_of(sel), w, h); /* may name the family: pip_area follows ric_session_profile() */
     ric_session_sink(sel);
     pip_changed(p, CHS_CHG_PROBE | CHS_CHG_CAPS);
   }
@@ -384,6 +420,7 @@ static void pip_tick(void *ctx)
   if (p->playing && !p->res_ok) (void)pip_setup(p);
   pip_out_pump();
   pip_caps_check(p);
+  pip_summary(p, now);
 }
 
 static void pip_caps(void *ctx, struct chs_caps *caps)

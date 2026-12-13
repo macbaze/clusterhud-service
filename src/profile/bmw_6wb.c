@@ -114,6 +114,7 @@ const struct chs_profile chs_profile_bmw_6wb = {
             .y_min = -62,                      /* ... y >= -62 (junction-view origin at plane 196,62) */
             .extended = { -194, -49, 482, 211 }, /* Bitmap extended box 482x211 at (-194,-49) */
             .max_segment_bytes = 2002,         /* Segment bytes: 2002 as type 1 over MOST High */
+            .max_segment_high_bytes = 57344,   /* Segment on MOST High: 56 KB, one block (HMIEmu drew 57.6 KB in one call, 2026-12-11; car unmeasured) */
             .max_segment_ctrl_bytes = 200,     /* Segment bytes: 200 on the control channel */
             .max_picture_bytes = 135540,       /* Slot buffer 135,540 bytes */
           },
@@ -130,6 +131,7 @@ const struct chs_profile chs_profile_bmw_6wb = {
             .y_min = -62,
             .extended = { -194, -49, 482, 211 }, /* Bitmap extended box 482x211 at (-194,-49) */
             .max_segment_bytes = 2002,
+            .max_segment_high_bytes = 57344,   /* Segment on MOST High: 56 KB, one block (HMIEmu drew 57.6 KB in one call, 2026-12-11; car unmeasured) */
             .max_segment_ctrl_bytes = 200,
             .max_picture_bytes = 135540,
           },

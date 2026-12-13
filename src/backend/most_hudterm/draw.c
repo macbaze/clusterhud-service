@@ -517,6 +517,29 @@ static void draw_full(struct most_ctx *c, struct most_term *t, const struct chs_
   t->dirty = 1;
 }
 
+/* CHS_QUIRK_FRAMES_EXCL (MINI digital): the guidance frame (TopFrame 1) and frame 3 with the junction view are top frames that
+ * exclude each other. Both shown, they took turns on a car's cluster (2026-12-12: the CarPlay map in the junction view blinked
+ * off and on at its picture rate while the arrow was drawn; the plugin's sample video, which hides frame 1, blinked only before
+ * its first SetVisibility). While a MAP picture is up the guidance frame is hidden and not drawn; the kept drawing comes back
+ * when the map goes. */
+static int map_holds_frames(const struct most_ctx *c, const struct most_term *t)
+{
+  return c->prof && (c->prof->quirks & CHS_QUIRK_FRAMES_EXCL) && t->bmp_shown[CHS_AREA_MAP];
+}
+
+static void guidance_frame_off(struct most_ctx *c, struct most_term *t)
+{
+  if (!t->shown) return;
+  call_hb(c, t, F_SETVIS, t->map.frame, 0);
+  t->shown = 0;
+  t->fresh = 1;
+  t->last_key = 0xFFFFFFFFu;
+  t->last_bar = -1;
+  t->last_text[0][0] = t->last_text[1][0] = t->last_text[2][0] = 1;
+  t->last_text[0][1] = t->last_text[1][1] = t->last_text[2][1] = 0;
+  most_log(c, 1, "most: 82/%02x guidance frame hidden: the map holds the cluster's top frame", t->inst);
+}
+
 /* The kept GUIDANCE drawing onto the terminal: fitted again (the transmission type may have changed its limits), the whole picture
  * when its polygons or their colours changed (or force), else only the texts and the bar that changed. */
 static int draw_apply(struct most_ctx *c, struct most_term *t, int force)
@@ -528,6 +551,11 @@ static int draw_apply(struct most_ctx *c, struct most_term *t, int force)
   uint32_t key;
   int r;
   unsigned i;
+  if (map_holds_frames(c, t)) {
+    guidance_frame_off(c, t);
+    term_end_group(t);
+    return CHS_OK; /* kept: drawn again when the map goes (draw_bitmap_clear) */
+  }
   fit_of(c, t, &f);
   if (in->n_poly) {
     r = chs_fit_drawing(in, &f, dr);
@@ -691,7 +719,8 @@ int draw_busy(struct most_ctx *c, struct most_term *t, uint8_t area)
  * (MINI: about 100 ms a call, car), 110 ms without a figure (the MINI's bitmap: about 2 s for 18 calls). */
 uint16_t draw_refresh_ms(struct most_ctx *c, struct most_term *t, uint8_t area)
 {
-  return chs_profile_refresh_ms(most_pd(c, t), area, term_tx(c, t), t->pace_ms); /* shared with the null back end */
+  /* a drawing of calls goes with the type of its calls (most_mix: type 0 while the terminal is on MOST High) */
+  return chs_profile_refresh_ms(most_pd(c, t), area, term_call_tx(c, t, term_tx(c, t), 0), t->pace_ms); /* shared with the null back end */
 }
 
 /* every tick: redraws the terminal owes (a type change, learnt handles, a refused coding, factory output over, day / night), and the
@@ -765,20 +794,34 @@ static uint16_t surface_of(struct most_term *t, const struct chs_profile_bitmap 
 }
 
 /* Segment size and type of a bitmap's C05 calls on this terminal:
- *  - type 4 and CHS_QUIRK_BATCH_NO_C05 (the 6WB refuses C05 in a batch with ErrorAck (handle, 03)) or bmp.most_tx 1: type 1, single
- *    MOST High messages of max_segment_bytes (2002 data + the 10-byte header: one block of 2 frames, HMIEmu mini-f5x-hud 8.7);
+ *  - type 4 and CHS_QUIRK_BATCH_NO_C05 (the 6WB refuses C05 in a batch with ErrorAck (handle, 03)) or bmp.most_tx 1 (MINI digital;
+ *    not with the switch bmp_tx 4): type 1, single MOST High messages of max_segment_high_bytes (6WB, MINI digital: 57344, one block,
+ *    HMIEmu 2026-12-11), else max_segment_bytes for type 1, else 2002;
  *  - type 4 otherwise: in the batch, 390 data bytes (one record of at most 400);
- *  - type 1 forced: as the first;
+ *  - type 1, 2 or 3 forced: as the first, with that type;
  *  - the control channel: max_segment_ctrl_bytes (6WB 200), else max_segment_bytes when the profile's figure is for it (bmp.most_tx 0:
  *    the MINI's 438, car), else 200 for a family whose profile gives none (generic-most). */
+static uint32_t bmp_seg_rule(struct most_ctx *c, struct most_term *t, const struct chs_profile_bitmap *b, uint8_t *tx);
+
+/* The rule below, held to the bmp_seg_max preference when that is smaller (any transmission type). For emulators whose MOST bridge
+ * drops long messages: IDEmu's master mode loses every message of 497 bytes and more on channel 25, so the MINI's 438-byte
+ * control-channel segments are near that edge there; 400 leaves room. A car needs no limit. */
 uint32_t bmp_seg_bytes(struct most_ctx *c, struct most_term *t, const struct chs_profile_bitmap *b, uint8_t *tx)
+{
+  uint32_t seg = bmp_seg_rule(c, t, b, tx);
+  return c->pref_seg_max && c->pref_seg_max < seg ? c->pref_seg_max : seg;
+}
+
+static uint32_t bmp_seg_rule(struct most_ctx *c, struct most_term *t, const struct chs_profile_bitmap *b, uint8_t *tx)
 {
   uint8_t ttx = term_tx(c, t);
   /* the profile's figure only when it is for type 1 (bmp.most_tx 1): the MINI's 438 is the control channel's, and with it type 1
    * sent 17 calls of 438 bytes, ~104 ms each, as on type 0 (F54, 2026-12-09) */
-  uint32_t big = b->most_tx == 1 && b->max_segment_bytes && b->max_segment_bytes <= 2002 ? b->max_segment_bytes : 2002;
-  if ((ttx == 4 && ((c->prof->quirks & CHS_QUIRK_BATCH_NO_C05) || b->most_tx == 1)) || ttx == 1) {
-    *tx = 1;
+  uint32_t big = b->max_segment_high_bytes && b->max_segment_high_bytes <= MOST_SEG_HIGH_MAX ? b->max_segment_high_bytes
+                 : b->most_tx == 1 && b->max_segment_bytes && b->max_segment_bytes <= 2002 ? b->max_segment_bytes
+                                                                                         : 2002;
+  if ((ttx == 4 && ((c->prof->quirks & CHS_QUIRK_BATCH_NO_C05) || (b->most_tx == 1 && !c->pref_bmp_tx4))) || MOST_TX_HIGH(ttx)) {
+    *tx = ttx == 4 ? 1 : ttx;
     return c->pref_seg ? c->pref_seg : big;
   }
   *tx = MOST_TX_TERM;
@@ -838,7 +881,8 @@ int draw_bitmap(struct most_ctx *c, struct most_term *t, uint8_t area, const str
   if (need > c->scratch_n) return limit(lim, CHS_LIM_BYTES, (int32_t)c->scratch_n, (int32_t)need);
   out = c->comp + (t->slot ? c->comp_n : 0);
   max = b->max_picture_bytes && b->max_picture_bytes < c->comp_n ? b->max_picture_bytes : c->comp_n;
-  r = b->c05_format == 0x81 ? chs_c05_rle32(p, out, max, c->scratch) : chs_c05_rle16(p, c->pref_col == 1 ? 0 : c->pref_col ? c->pref_col : b->colours, out, max, c->scratch);
+  r = b->c05_format == 0x81 ? chs_c05_rle32(p, out, max, c->scratch) : chs_c05_rle16x(p, most_bmp_colours(c, b, p),
+                                                                    (uint8_t)((c->prof->quirks & CHS_QUIRK_C05_BGR) != 0), out, max, c->scratch);
   if (r < 0) return limit(lim, CHS_LIM_BYTES, (int32_t)max, -r);
   if (r == 0) return CHS_E_ARG;
   seg = bmp_seg_bytes(c, t, b, &tx);
@@ -858,10 +902,15 @@ int draw_bitmap(struct most_ctx *c, struct most_term *t, uint8_t area, const str
   t->bs.seg = seg;
   t->bs.buf = out;
   t->bs.start_ms = most_now(c);
-  t->bs.calls = 1;
   t->bs.active = 1;
-  be16(d, t->bs.surf);
-  term_call(c, t, F_REMOVEALL, d, 2, MOST_TX_TERM, 0);
+  if (area == CHS_AREA_MAP && c->prof && (c->prof->quirks & CHS_QUIRK_FRAMES_EXCL)) guidance_frame_off(c, t);
+  if (c->pref_noclear && t->bmp_shown[area]) {
+    t->bs.calls = 0;  /* bmp_noclear: the C05 replaces the slot's picture by itself */
+  } else {
+    t->bs.calls = 1;
+    be16(d, t->bs.surf);
+    term_call(c, t, F_REMOVEALL, d, 2, MOST_TX_TERM, 0);
+  }
   t->bmp_shown[area] = 1;
   t->dirty = 1;
   draw_bitmap_feed(c, t);
@@ -947,4 +996,5 @@ void draw_bitmap_clear(struct most_ctx *c, struct most_term *t, uint8_t area)
   if (!t->side_shown) call_hb(c, t, F_SETVIS, t->names.frame3, 0);
   term_end_group(t);
   t->bmp_shown[area] = 0;
+  if (area == CHS_AREA_MAP && c->prof && (c->prof->quirks & CHS_QUIRK_FRAMES_EXCL) && t->have_d) t->redraw_due = 1; /* the arrow back */
 }

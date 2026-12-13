@@ -103,6 +103,20 @@ static struct {
   uint8_t  dgram[16 + PIP_OUT_PIECE];
 } O = { -1, 0, 0, 0, 0, 0, 0, { 0 } };
 
+/* what became of the frames, for the back end's log (pip_out_report) */
+static struct {
+  uint32_t shown, failed;        /* frames posted / sent whole; frames given up */
+  int      err;                  /* errno of the last failure */
+  const char *call;              /* the call that failed last, 0 none */
+} R;
+
+static void pout_failed(const char *call)
+{
+  R.failed++;
+  R.err = errno;
+  R.call = call;
+}
+
 static void pout_scopy(char *d, unsigned cap, const char *s)
 {
   unsigned i = 0;
@@ -268,7 +282,7 @@ static int scr_show(const uint8_t *frame)
   uint8_t *px = 0;
   int stride = 0, rect[4];
   uint32_t y;
-  if (scr_back(&buf, &px, &stride) < 0) return -1;
+  if (scr_back(&buf, &px, &stride) < 0) { pout_failed("get the back buffer"); return -1; }
   if (stride == (int)(PIP_FRAME_W * 4u)) {
     memcpy(px, frame, PIP_FRAME_BYTES);
   } else {
@@ -278,12 +292,15 @@ static int scr_show(const uint8_t *frame)
     /* the z-order again at each start: the window manager may have moved the window while it was hidden */
     (void)scr_set1(SCREEN_PROPERTY_ZORDER, PIP_SCREEN_ZORDER);
     if (scr_set1(SCREEN_PROPERTY_VISIBLE, 1) == 0) Q.visible = 1;
+    else pout_failed("set VISIBLE 1");
   }
   rect[0] = 0;
   rect[1] = 0;
   rect[2] = (int)PIP_FRAME_W;
   rect[3] = (int)PIP_FRAME_H;
-  return Q.post_window(Q.win, buf, 1, rect, 0) == 0 ? 0 : -1;
+  if (Q.post_window(Q.win, buf, 1, rect, 0) != 0) { pout_failed("screen_post_window"); return -1; }
+  R.shown++;
+  return 0;
 }
 #endif
 
@@ -372,10 +389,24 @@ void pip_out_pump(void)
     memcpy(O.dgram + 16, O.frame + O.off, n);
     r = ric_udp_send(O.fd, O.ip, O.port, O.dgram, 16u + n);
     if (r == 0) return;               /* the socket is full: the rest next time */
-    if (r < 0) break;                 /* nobody listens (yet): this frame is given up */
+    if (r < 0) { pout_failed("send"); break; } /* nobody listens (yet): this frame is given up */
     O.off += n;
   }
+  if (O.off >= PIP_FRAME_BYTES) R.shown++;
   if (k < PIP_OUT_PIECES || O.off >= PIP_FRAME_BYTES) O.frame = 0;
 }
 
 int pip_out_busy(void) { return O.frame != 0; }
+
+void pip_out_report(char *b, unsigned cap)
+{
+  int vis = -1;
+#ifdef PIP_SCREEN
+  if (Q.open) vis = Q.visible;
+#endif
+  if (R.call)
+    snprintf(b, cap, "%u frames out, %u failed (last: %s, errno %d)%s", (unsigned)R.shown, (unsigned)R.failed, R.call, R.err,
+             vis < 0 ? "" : vis ? ", window visible" : ", window hidden");
+  else
+    snprintf(b, cap, "%u frames out, none failed%s", (unsigned)R.shown, vis < 0 ? "" : vis ? ", window visible" : ", window hidden");
+}

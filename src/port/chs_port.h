@@ -12,6 +12,8 @@
  *   [C] constant from the QNX 6.5 headers' public documentation, confirmed by behaviour on the car, not by reading a file of
  *       this project (the value worked in nbtevo-carplay-advanced 1.5.x).
  *   [U] unverified: QNX 6.5 header value / libc export written from memory. Listed in the package report; a risk on the unit.
+ *   [I] the same value or layout at a call site of iDriveDeck's qcc-built libShiftDeck.so (its release package, launch() in
+ *       diagnostic_worker.h, disassembled): built with the QNX 6.5 headers, and that plugin runs in cars.
  *   [F] firmware: the head unit's own programs pass this number for this name (their error or log strings name the property
  *       next to the call; binary of the mini-f54 IDEmu environment's istep tree + address, disassembled), and it is the value
  *       of the public QNX 6.5 SP1 screen.h documentation. Seen in the unit's code, not yet in a call of ours on a car.
@@ -285,7 +287,7 @@ static inline long chs_lseek(int fd, long off, int whence) { return lseek(fd, of
 /* open flags */
 #define O_RDONLY   0x0000 /* [V] open(path, 0): hud.h:650, reboot.c */
 #define O_WRONLY   0x0001 /* [V] 0x109 = O_WRONLY|O_CREAT|O_APPEND: pinch.c:69 */
-#define O_RDWR     0x0002 /* [U] POSIX value, no verified use */
+#define O_RDWR     0x0002 /* [I] launch() opens /dev/null with flag 2 */
 #define O_APPEND   0x0008 /* [V] pinch.c:69 (0x109) */
 #define O_NONBLOCK 0x0080 /* [C] QNX 6.5 <fcntl.h> value, seen working on the car in nbtevo-carplay-advanced 1.5.x */
 #define O_CREAT    0x0100 /* [V] pinch.c:69, rghook.c:526 (0x101) */
@@ -320,6 +322,23 @@ extern void *dlsym(void *, const char *);
 /* ---- starting a process [V] spawnle (rghook.c:1355, 1373): P_NOWAITO = 3 */
 extern int spawnle(int, const char *, const char *, ...);
 #define P_NOWAITO 3 /* [V] rghook.c:1373 */
+/* spawn() with an explicit descriptor map: the child gets only the descriptors named (QNX spawn(): with fd_count > 0 nothing
+ * else is inherited), the way iDriveDeck's plugin starts its workers [I]. spawn, sigemptyset, sigfillset and waitpid are
+ * imports of that plugin and exports of the unit's libc.so.3. */
+typedef struct { long bits[2]; } chs_sigset_t;  /* [I] 8 bytes: sigmask at +8, sigdefault at +16 of struct inheritance */
+struct chs_inheritance {                       /* [I] launch() clears 88 bytes; flags at +0 */
+  unsigned long flags;
+  int pgroup;
+  chs_sigset_t sigmask;
+  chs_sigset_t sigdefault;
+  char rest[64];
+};
+#define CHS_SPAWN_SIGMASK_SIGDEF 6u /* [I] SPAWN_SETSIGMASK | SPAWN_SETSIGDEF as launch() stores them */
+extern int spawn(const char *, int, const int *, const struct chs_inheritance *, char *const *, char *const *);
+extern int sigemptyset(chs_sigset_t *);
+extern int sigfillset(chs_sigset_t *);
+extern int waitpid(int, int *, int);
+#define WNOHANG 0x0040 /* [I] waitpid(child, 0, 64) */
 
 /* ---- sockets. The functions are NOT in libc.so.3 but in libsocket.so.3: looked up with dlsym ---- */
 #define CHS_LIBSOCKET "libsocket.so.3" /* [C] QNX 6.5 library name, seen working on the car in nbtevo-carplay-advanced 1.5.x */

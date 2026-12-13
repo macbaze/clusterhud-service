@@ -9,9 +9,16 @@
  * volatile fields (registry, our address); the service thread reads the ring in poll(). Sends take the lock (the DSI thread uses the
  * client in onAttached too).
  *
- * Type 4 here is only the DSI transmission field: each call goes as its own message with tx 4 and the head unit's library packs them
- * into 0x300 blocks by its own timer (sendPacketizerFlush). Car-proven for single calls (issue #41, MINI F56); whether a picture's
- * calls end up in one block, and whether payloads over 512 bytes (C05 type 1 segments of 2012) pass this stream, is not known.
+ * Type 4 here is only the DSI transmission field: each call goes as its own message with tx 4, 1 ms apart, and the MOST processor
+ * (J5) packs them into 0x300 blocks; it sends a block by its own timer unless told to send now. After a batch's calls the link sends
+ * the packetizer flush (CHBFunctionBase::sendPacketizerFlush: the last call's function, tx 4, TXControl 0x100, OpType 0xC, no data),
+ * and the batch is not waited for as a whole (batch_async: the answers come as the J5 sends them). Both as in nbtevo-carplay-advanced's
+ * branch fix-issue46-straight-first-point (6b09d00), which drew the MINI digital cluster without delay; without the flush a tester's
+ * MINI digital showed one picture in 10-20 s. Car-proven for single calls (issue #41, MINI F56); whether payloads over 512 bytes (C05
+ * type 1 segments of 2012) pass this stream is not known.
+ *
+ * batch_tx1 (switch batch_tx1, from the same branch's c610c54, untested in a car): the batch goes as our own 0x300 block in one type 1
+ * message (OpType 0 Set: length of the records u16, then the records); the J5's batching and its timer are left out.
  */
 #include "most_int.h"
 
@@ -82,7 +89,7 @@ static void unlock(void) { __sync_lock_release(&g_lock); }
 
 /* request buffer: little-endian integers aligned from the start of the payload (DSI stream) */
 struct buf {
-  uint8_t b[32400]; /* one call up to 32000 data bytes (switch bmp_seg) */
+  uint8_t b[MOST_SEG_HIGH_MAX + 400]; /* one call up to 56 KB of data (a type-1 C05) */
   uint32_t n;
 };
 static void b_align(struct buf *p, uint32_t a)
@@ -281,9 +288,9 @@ static void dsi_close(struct most_link *l)
   (void)l; /* the DSI connection stays (its library has no clean stop); nothing more is sent */
 }
 
-/* a MOST message: destination, FBlock, instance, function, OpType, data; tx the transmission type */
-static int dsi_send(struct most_link *l, uint16_t dst, uint8_t fb, uint8_t inst, uint16_t fkt, uint8_t op, const uint8_t *d,
-                    uint32_t n, uint8_t tx)
+/* a MOST message: destination, FBlock, instance, function, OpType, data; tx the transmission type, txc the TXControl value */
+static int dsi_msg(struct most_link *l, uint16_t dst, uint8_t fb, uint8_t inst, uint16_t fkt, uint8_t op, const uint8_t *d,
+                   uint32_t n, uint8_t tx, uint32_t txc)
 {
   static struct buf p;
   int ok;
@@ -292,7 +299,7 @@ static int dsi_send(struct most_link *l, uint16_t dst, uint8_t fb, uint8_t inst,
   b_u32(&p, g_client);
   b_u32(&p, tx);
   b_u32(&p, 1);
-  b_u32(&p, 0); /* transmission, TXControl variant, value */
+  b_u32(&p, txc); /* transmission, TXControl variant, value */
   b_u16(&p, dst);
   b_u16(&p, l->self);
   b_u8(&p, fb);
@@ -308,13 +315,34 @@ static int dsi_send(struct most_link *l, uint16_t dst, uint8_t fb, uint8_t inst,
   return ok ? 0 : -1;
 }
 
-/* the records of a batch, each as its own type 4 message (see the head of the file) */
+static int dsi_send(struct most_link *l, uint16_t dst, uint8_t fb, uint8_t inst, uint16_t fkt, uint8_t op, const uint8_t *d,
+                    uint32_t n, uint8_t tx)
+{
+  return dsi_msg(l, dst, fb, inst, fkt, op, d, n, tx, 0);
+}
+
+/* the packetizer flush (see the head of the file) */
+static int dsi_flush(struct most_link *l, uint16_t dst, uint8_t inst, uint16_t fkt)
+{
+  return dsi_msg(l, dst, MOST_FB_HUD, inst, fkt, MOST_OP_STATUS, 0, 0, 4, MOST_TXC_FLUSH);
+}
+
+/* the records of a batch, each as its own type 4 message 1 ms apart; with batch_tx1 all of them as one type 1 message to 0x300 */
 static int dsi_send_batch(struct most_link *l, uint16_t dst, uint8_t inst, const uint8_t *rec, uint32_t n)
 {
   uint32_t i = 0;
+  if (l->batch_tx1) {
+    static uint8_t b[2 + MOST_BATCH_MAX];
+    if (n > MOST_BATCH_MAX) return -1;
+    b[0] = (uint8_t)(n >> 8);
+    b[1] = (uint8_t)n;
+    memcpy(b + 2, rec, n);
+    return dsi_msg(l, dst, MOST_FB_HUD, inst, F_BATCH, MOST_OP_SET, b, 2 + n, 1, 0);
+  }
   while (i + 4 <= n) {
     uint32_t len = (uint32_t)(rec[i + 2] << 8 | rec[i + 3]);
     if (i + 4 + len > n) break;
+    if (i) usleep(1000);
     dsi_send(l, dst, MOST_FB_HUD, inst, (uint16_t)(rec[i] << 4 | rec[i + 1] >> 4), (uint8_t)(rec[i + 1] & 15), rec + i + 4, len, 4);
     i += 4 + len;
   }
@@ -344,7 +372,8 @@ static int dsi_poll(struct most_link *l, struct most_rx *rx)
   return 1;
 }
 
-static struct most_link g_link_dsi = { "dsi", dsi_open, dsi_close, dsi_send, dsi_send_batch, dsi_poll, 0, 0, 0, 0, { 0, 0 }, 0 };
+static struct most_link g_link_dsi = { "dsi", dsi_open, dsi_close, dsi_send, dsi_send_batch, dsi_poll, 0, 0, 0, 0, { 0, 0 }, 0,
+                                       dsi_flush, 1, 0 };
 
 struct most_link *most_link_default(void) { return &g_link_dsi; }
 

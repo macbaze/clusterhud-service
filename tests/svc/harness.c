@@ -151,7 +151,8 @@ static int f_drawing(void *ctx, uint8_t d, uint8_t a, const struct chs_drawing *
 static int f_bitmap(void *ctx, uint8_t d, uint8_t a, const struct chs_picture *p, struct chs_limit *lim)
 {
   struct fake *f = ctx;
-  rec(idx(ctx), "show_bitmap d=%u a=%u %ux%u x=%d y=%d px=%08x fl=%u", d, a, p->w, p->h, p->x, p->y, p->argb[0], p->flags);
+  rec(idx(ctx), "show_bitmap d=%u a=%u %ux%u x=%d y=%d px=%08x fl=%u col=%u", d, a, p->w, p->h, p->x, p->y, p->argb[0], p->flags,
+      (unsigned)p->colours);
   if (f->rc_bitmap) *lim = f->lim_bitmap;
   return f->rc_bitmap;
 }

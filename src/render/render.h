@@ -62,6 +62,8 @@ int chs_text_encode2(const char *utf8, uint8_t coding, uint32_t flags, uint8_t *
 /* Format 0x83: 16-bit RLE of ARGB1555 as the MINI units take it. colours > 0
  * reduces the picture to that many colours first (median cut). */
 int chs_c05_rle16(const struct chs_picture *p, uint8_t colours, uint8_t *out, uint32_t max, uint8_t *scratch);
+/* The same with red and blue swapped when bgr is set (a unit that shows sent red as blue: MINI digital cluster). */
+int chs_c05_rle16x(const struct chs_picture *p, uint8_t colours, uint8_t bgr, uint8_t *out, uint32_t max, uint8_t *scratch);
 /* Format 0x81: 32-bit RLE, ABGR, as the 6WB units take it. */
 int chs_c05_rle32(const struct chs_picture *p, uint8_t *out, uint32_t max, uint8_t *scratch);
 

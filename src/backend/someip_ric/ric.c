@@ -16,8 +16,10 @@
  *  end          clear(): the codec's cancel, or ric_dispose(handle) when it has none.
  *  factory      a ric_factory_src (flag file by default): while BMW's navigation guides, nothing at all is sent
  *               - no session set-up, no guidance, no cancel; queued messages not yet started are dropped.
- *  family       pref `family` (PROFILE); else supra-mid when answers come twice (MEASURED); else generic-someip
- *               (GUESSED). The documents name no identification call that tells g30-mid, g30-high and rr-bo apart.
+ *  family       pref `family` (PROFILE); else supra-mid when answers come twice (MEASURED); else the family whose
+ *               display sink has the size the cluster's B009 event 8001 asks for (MEASURED, ric_session_sink_size:
+ *               g30-high 620x313 / 277x160, supra-mid 460x237); else generic-someip (GUESSED). The documents name no
+ *               identification call that tells g30-mid, g30-high and rr-bo apart; g30-mid and rr-bo have no sink.
  *  shared       the picture-in-picture back end (someip-pip) uses this session (ric_session.h): its requests go into
  *               the same queue, the description names its guiding element, its hook runs when a session opens.
  *
@@ -72,6 +74,8 @@ struct ric_ctx {
   uint8_t  tx_n;
   uint8_t  frame[FRAME_MAX];
   struct ric_stats st;
+  uint8_t  shown_logged, want_logged;
+  uint32_t sum_next, sum_sent, sum_answers, sum_errors; /* the 30 s summary line */
 };
 
 static struct ric_ctx g_ric;
@@ -582,11 +586,48 @@ static void ric_close(void *ctx)
   if (!r->shown) marker_remove(r);
 }
 
+static const char *ric_state_name(uint8_t s)
+{
+  static const char *const n[] = { "not connected", "connecting", "connected", "creating the session", "initializing", "open" };
+  return s < 6 ? n[s] : "?";
+}
+
+/* where the guidance is: a line when an app's guidance arrives or ends and when ours goes onto or off the cluster, and every
+ * 30 s (while connected or wanted) the session's state and the message counts, so that "the session opens, then nothing" shows
+ * which step it stops at */
+static void ric_log_flow(struct ric_ctx *r, uint32_t now)
+{
+  uint8_t want = r->want_m.active ? 1 : 0;
+  if (want != r->want_logged) {
+    r->want_logged = want;
+    RLOG(r, 1, "ric: guidance %s (session %s%s)", want ? "arrived from an app" : "ended by the app", ric_state_name(r->state),
+         r->factory ? ", BMW navigation guides: nothing is sent" : "");
+  }
+  if (r->shown != r->shown_logged) {
+    r->shown_logged = r->shown;
+    RLOG(r, 1, "ric: our guidance %s", r->shown ? "sent whole to the cluster (road, maneuver, lanes, distance)" : "off the cluster");
+  }
+  if (since(now, r->sum_next) < 0) return;
+  r->sum_next = now + 30000u;
+  if (r->state == RS_IDLE && !want && r->st.sent == r->sum_sent) return;
+  RLOG(r, 1, "ric: 30 s: session %s, handle %s, guidance %s, ours on the cluster %s, BMW navigation %s, family %s | "
+       "requests %u (+%u), answered %u (+%u), refused %u (+%u), drops %u",
+       ric_state_name(r->state), r->have_handle ? "yes" : "no", want ? "wanted" : "none", r->shown ? "yes" : "no",
+       r->factory ? "guides" : "idle", r->prof ? r->prof->family : "-", (unsigned)r->st.sent, (unsigned)(r->st.sent - r->sum_sent),
+       (unsigned)r->st.answers, (unsigned)(r->st.answers - r->sum_answers), (unsigned)r->st.errors,
+       (unsigned)(r->st.errors - r->sum_errors), (unsigned)r->st.drops);
+  r->sum_sent = r->st.sent;
+  r->sum_answers = r->st.answers;
+  r->sum_errors = r->st.errors;
+}
+
 static void ric_tick(void *ctx)
 {
   struct ric_ctx *r = (struct ric_ctx *)ctx;
   uint32_t now = now_of(r);
   unsigned i;
+
+  ric_log_flow(r, now);
 
   /* factory */
   if (since(now, r->f_next) >= 0) {
@@ -896,6 +937,30 @@ void ric_session_hook(void (*on_open)(void *user), void *user)
 }
 
 void ric_session_sink(uint8_t selection) { g_sink = selection; }
+
+void ric_session_sink_size(uint8_t display, uint16_t w, uint16_t h)
+{
+  struct ric_ctx *r = &g_ric;
+  const struct chs_profile *hit = 0;
+  unsigned i, n = 0;
+  /* the second observable that names a family (the first: double answers, double_seen) */
+  if (!r->prof || r->fam_pref || display >= CHS_DISPLAYS || !w || !h) return;
+  for (i = 0; i < chs_profile_count(); i++) {
+    const struct chs_profile *p = chs_profile_at(i);
+    const struct chs_profile_area *a;
+    if (!p || p->display[display].transport != CHS_TRANSPORT_SOMEIP) continue;
+    a = &p->display[display].area[CHS_AREA_MAP];
+    if ((a->kinds & CHS_KIND_VIDEO) && a->bmp.video == 1 && a->bmp.video_w == w && a->bmp.video_h == h) {
+      hit = p;
+      n++;
+    }
+  }
+  if (n != 1 || hit == r->prof) return;
+  r->prof = hit;
+  r->src = CHS_SRC_MEASURED;
+  RLOG(r, 1, "ric: family %s (measured: display sink %ux%u)", hit->family, (unsigned)w, (unsigned)h);
+  changed(r, CHS_CHG_CAPS);
+}
 
 const struct chs_backend chs_backend_ric = {
   "someip-ric",

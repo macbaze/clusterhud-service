@@ -351,6 +351,7 @@ int sess_bitmap(struct svc_session *s, const struct chs_m_bitmap *m, struct chs_
   ar->pic_stride = stride;
   ar->pic_flags = m->flags;
   ar->pic_slotno = m->slot;
+  ar->pic_colours = m->colours;
   ar->b_rev++;
   return CHS_OK;
 }

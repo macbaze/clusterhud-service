@@ -581,9 +581,7 @@ int chs_poll(chs_t *c, struct chs_event *ev)
 {
   if (!c) return CHS_E_ARG;
   tick(c);
-#ifdef CHS_HOST
   chs_spawn_reap();
-#endif
   if (c->ev_n) {
     if (!ev) return 1;
     *ev = c->evq[c->ev_head];
@@ -877,7 +875,7 @@ int chs_bitmap(chs_t *c, uint8_t display, uint8_t area, const struct chs_bitmap 
   tick(c);
   memset(&m, 0, sizeof m);
   m.display = display; m.area = area; m.format = b->format; m.flags = b->flags;
-  m.x = b->x; m.y = b->y; m.w = b->w; m.h = b->h; m.slot = b->slot;
+  m.x = b->x; m.y = b->y; m.w = b->w; m.h = b->h; m.slot = b->slot; m.colours = b->colours;
   if (!b->pixels) { /* removes the picture; nothing to write */
     r = shm_gate(c, display, area);
     if (r) return r;

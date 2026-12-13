@@ -36,9 +36,10 @@ static void tlog(int level, const char *fmt, ...)
 }
 static uint32_t g_changed;
 static void on_changed(void *core, uint32_t what) { (void)core; g_changed |= what; }
+static const char *g_family = "g30-high";   /* the `family` pref; 0 = not set */
 static int pref(const char *k, char *v, unsigned n)
 {
-  if (!strcmp(k, "family")) { snprintf(v, n, "g30-high"); return 0; }
+  if (!strcmp(k, "family") && g_family) { snprintf(v, n, "%s", g_family); return 0; }
   return -1;
 }
 static const struct chs_env g_env = { now_ms, tlog, pref, on_changed, 0 };
@@ -597,6 +598,43 @@ static void test_nonblocking(void)
   close_all();
 }
 
+/* No `family` pref: the sink's size names the family (issue: a G30 with a HUD asked for 277x160 and stayed
+   generic-someip, so the map was refused). A size no profile has, or a pref, leaves the family alone. */
+static void test_family_by_sink(void)
+{
+  struct chs_caps caps;
+  const struct chs_profile *pr;
+  g_family = 0;
+  open_all(0);
+  pr = ric_session_profile();
+  CHECK(pr && !strcmp(pr->family, "generic-someip"));
+  pump(600);
+  CHECK(S.events_sent >= 1);
+  pr = ric_session_profile();
+  CHECK(pr && !strcmp(pr->family, "g30-high"));
+  memset(&caps, 0, sizeof caps);
+  R->caps(g_rctx, &caps);
+  CHECK(!strcmp(caps.family, "g30-high") && caps.display[CHS_DISPLAY_HUD].source == CHS_SRC_MEASURED);
+  close_all();
+
+  open_all(0);
+  S.w = 300; S.h = 200;                       /* no profile has this sink */
+  pump(600);
+  CHECK(S.events_sent >= 1);
+  pr = ric_session_profile();
+  CHECK(pr && !strcmp(pr->family, "generic-someip"));
+  close_all();
+
+  g_family = "supra-mid";                     /* a pref always wins */
+  open_all(0);
+  pump(600);
+  CHECK(S.events_sent >= 1);
+  pr = ric_session_profile();
+  CHECK(pr && !strcmp(pr->family, "supra-mid"));
+  close_all();
+  g_family = "g30-high";
+}
+
 int main(void)
 {
   const char *tmp = getenv("TMPDIR");
@@ -611,6 +649,7 @@ int main(void)
   test_factory();
   test_no_output();
   test_nonblocking();
+  test_family_by_sink();
   factory_file(0);
   rmdir(g_dir);
   printf("pip tests: %d checks, %d failed\n", g_checks, g_failed);

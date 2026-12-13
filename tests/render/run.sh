@@ -34,6 +34,11 @@ else
   echo "c05_ref: python3 not found, reference comparison SKIPPED"
 fi
 
+# a ShiftDeck strip (iDriveDeck) against HMIEmu's hudterm.rle16, byte for byte
+$CC $CF -O1 -g -c tests/render/test_shiftdeck_c05.c -o "$OUT/test_shiftdeck_c05.o"
+$CC -o "$OUT/test_shiftdeck_c05" "$OUT/test_shiftdeck_c05.o" "$OUT/c05.o"
+"$OUT/test_shiftdeck_c05" tests/render/fixtures
+
 # fitting: the covered pixels before and after
 $CC $CF -O1 -g -c tests/render/test_fit.c -o "$OUT/test_fit.o"
 $CC -o "$OUT/test_fit" "$OUT/test_fit.o" "$OUT/fit.o" -lm

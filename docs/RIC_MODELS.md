@@ -280,6 +280,9 @@ spoiled one attempt of r4 and one of r5 (a bad id list in our plan); both were r
 - Only G30 High was run. G30 Mid layouts come from its firmware (the same FBX_35UP code), but no G30 Mid run was
   made (no G30 Mid set-up in `~/.hmiemu`, and the rules forbid installing one); rr-bo and supra-mid not tried.
 - Cancel = list state 0 was seen on the emulated cluster; a real car's cluster may also expect ric_dispose later.
+- A second client's ric_create while BMW's navigation holds its session: the emulated cluster answers with handle 0xC8 again and
+  shows the second client's guidance (PIP_MODELS.md section 8, runs p4 and c1). What a real cluster does is not known: a G30 with
+  a HUD (CarPlay through clusterhud 0.3.0) opened the session and then showed nothing, with no log yet.
 
 What to check in a car: a left turn with road name and "250 m" in the cluster and the HUD; that a distance update
 (distance + CCP only) moves the number without flicker; that the cancel clears it while BMW navigation is idle; the

@@ -62,7 +62,7 @@ Demos: `demo_nav` plays a scripted route: guidance data, and a `chsd_guidance()`
 RIC=0 ./build.sh     # without the SOME/IP guidance back end (MOST=0, PIP=0 likewise)
 ```
 
-Needs clang with the ARM target (`-target armv7-none-eabi`, freestanding), `ld.lld` and an `llvm-objdump` that reads ARM ELF; the script stops with a message when one is missing. There are no system headers: target code includes `src/port/chs_port.h`. After linking, the script checks that no `__aeabi_*` helper is undefined and lists every undefined symbol of both libraries (the drawing helpers need `__aeabi_memcpy4`, which an app linking them gets from `src/port/chs_aeabi.c`), marking the ones no shipped plugin of nbtevo-carplay-advanced imports (look those up in the unit's `libc.so.3` before shipping). On the unit the service starts as `LD_PRELOAD=libclusterhud-svc.so /bin/cat`. Rules: `docs/BUILD_RULES.md`.
+Needs one pinned upstream LLVM (`toolchain.txt`, the same as nbtevo-carplay-advanced: clang with the ARM target (`-target armv7-none-eabi`, freestanding), `ld.lld`, `llvm-objdump`; macOS `brew install llvm lld`; `LLVM=<prefix>` picks it); the script stops with a message when one is missing or of another version. There are no system headers: target code includes `src/port/chs_port.h`. After linking, the script checks that no `__aeabi_*` helper is undefined and lists every undefined symbol of both libraries (the drawing helpers need `__aeabi_memcpy4`, which an app linking them gets from `src/port/chs_aeabi.c`), marking the ones no shipped plugin of nbtevo-carplay-advanced imports (look those up in the unit's `libc.so.3` before shipping). On the unit the service starts as `LD_PRELOAD=libclusterhud-svc.so /bin/cat`. Rules: `docs/BUILD_RULES.md`.
 
 ## Directory map
 

@@ -4,7 +4,7 @@
 # needs no edit here. C++ files (*.cpp) are built with no exceptions / RTTI and
 # linked in when present.
 #
-#   make              service, client library, drawing helper library, tools
+#   make              service, client library (static and shared), drawing helper library, tools
 #   make test         everything, then tests/run.sh
 #   make WITH="most ric pip"   compile those real back ends in (null leaves the list)
 #   make WITH=most NULL=1      ... and keep the null back end in the list as well
@@ -88,7 +88,7 @@ $(CFG_STAMP): FORCE
 	@mkdir -p $(dir $@)
 	@echo 'WITH=$(WITH) NULL=$(NULL) CC=$(CC) CXX=$(CXX) CFLAGS=$(CFLAGS)' | cmp -s - $@ || echo 'WITH=$(WITH) NULL=$(NULL) CC=$(CC) CXX=$(CXX) CFLAGS=$(CFLAGS)' > $@
 
-all: $(if $(wildcard $(SRC_SVC)/main_host.c),$(OUT)/clusterhud-svc) $(if $(LIB_C),$(OUT)/libclusterhud.a) $(if $(DRAW_OBJ),$(DRAW_LIB)) $(if $(LIB_C),$(TOOL_BIN))
+all: $(if $(wildcard $(SRC_SVC)/main_host.c),$(OUT)/clusterhud-svc) $(if $(LIB_C),$(OUT)/libclusterhud.a $(OUT)/libclusterhud.so) $(if $(DRAW_OBJ),$(DRAW_LIB)) $(if $(LIB_C),$(TOOL_BIN))
 
 $(OUT)/clusterhud-svc: $(SVC_OBJ) $(CFG_STAMP)
 	@mkdir -p $(dir $@)
@@ -98,6 +98,17 @@ $(OUT)/libclusterhud.a: $(LIB_OBJ)
 	@mkdir -p $(dir $@)
 	rm -f $@
 	$(AR) rcs $@ $^
+
+# The client as a shared library, for apps that dlopen libclusterhud.so (as on the unit) and want the same in their host tests
+# (iDriveDeck's ShiftDeck worker). Its own objects, built position-independent; the names are those of include/clusterhud.h.
+LIB_PIC_OBJ := $(patsubst %.c,$(OBJ)/pic/%.o,$(LIB_C))
+$(OBJ)/pic/%.o: %.c $(CFG_STAMP)
+	@mkdir -p $(dir $@)
+	$(CC) $(ALL_CFLAGS) -fPIC -MMD -MP -c -o $@ $<
+
+$(OUT)/libclusterhud.so: $(LIB_PIC_OBJ)
+	@mkdir -p $(dir $@)
+	$(CC) -shared -o $@ $^ $(LDLIBS)
 
 $(DRAW_LIB): $(DRAW_OBJ)
 	@mkdir -p $(dir $@)

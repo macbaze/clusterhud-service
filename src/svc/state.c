@@ -23,12 +23,29 @@ static unsigned put(uint8_t *buf, unsigned n, const char *s)
   return n + l;
 }
 
+/* a log line for each area whose owner changed (the state file is written with every change, so this sees each one) */
+static char g_owner[CHS_DISPLAYS][CHS_AREAS][16];
+
+static void owners_log(const struct chs_caps *caps)
+{
+  unsigned d, a;
+  for (d = 0; d < CHS_DISPLAYS; d++)
+    for (a = 0; a < CHS_AREAS; a++) {
+      const struct chs_area_caps *ac = &caps->display[d].area[a];
+      if (chs_seq(ac->owner, g_owner[d][a])) continue;
+      chs_log(1, "core: %s.%s now %s%s (was %s)", k_display[d], k_area[a], ac->owner[0] ? ac->owner : "nobody's",
+              ac->owner_level == 0 ? " (BMW's own output)" : "", g_owner[d][a][0] ? g_owner[d][a] : "nobody's");
+      chs_scopy(g_owner[d][a], ac->owner, sizeof g_owner[d][a]);
+    }
+}
+
 void state_write(const struct chs_caps *caps, uint32_t epoch)
 {
   uint8_t buf[sizeof g_last];
   char num[12], line[64];
   unsigned n = sizeof *caps, d, a;
   int fd;
+  owners_log(caps);
   memcpy(buf, caps, sizeof *caps);
   n = put(buf, n, "epoch=");
   chs_dec(num, epoch);

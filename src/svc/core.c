@@ -273,6 +273,7 @@ static void area_draw(uint8_t d, uint8_t a, struct svc_session *s, uint8_t kinds
       p.argb = (const uint32_t *)sess_pic_data(ar);
       p.flags = ar->pic_flags;
       p.slot = ar->pic_slotno;
+      p.colours = ar->pic_colours;
       if (nominal_only) { /* never with the extended flag, and only if it fits the nominal box */
         p.flags &= (uint8_t)~CHS_BMP_EXTENDED;
         rc = nominal_fit(d, a, &p, &lim);
@@ -287,10 +288,21 @@ static void area_draw(uint8_t d, uint8_t a, struct svc_session *s, uint8_t kinds
         }
       }
     }
+    /* As with drawings, one goes out and one waits: the session's stored picture is always the newest (a newer one replaces it),
+     * and it goes out on a later pass once the back end is free. "Busy" is never a refusal: the client got its picture taken,
+     * and an app that read BUSY as REFUSED would give the area up for good (iDriveDeck ShiftDeck in IDEmu, MINI F54). */
+    if (i >= 0 && C.be[i]->busy && C.be[i]->busy(C.ctx[i], d, a)) {
+      S->b_rev = ar->b_rev - 1u;
+      i = -1;
+    }
     if (i >= 0) {
       rc = C.be[i]->show_bitmap(C.ctx[i], d, a, &p, &lim);
-      note_draw(d, a, i);
-      if (rc != CHS_OK) draw_failed(s, d, a, CHS_KIND_BITMAP, rc, &lim);
+      if (rc == CHS_E_BUSY) {
+        S->b_rev = ar->b_rev - 1u; /* the transport is not ready (MOST terminal not available yet): try again */
+      } else {
+        note_draw(d, a, i);
+        if (rc != CHS_OK) draw_failed(s, d, a, CHS_KIND_BITMAP, rc, &lim);
+      }
     }
   }
   S->valid = 1;

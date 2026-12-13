@@ -30,7 +30,7 @@ struct udp_priv {
   struct sockaddr_in to;
   uint8_t master, asked;
   uint32_t next_cfg;
-  uint8_t buf[2100], out[2100];
+  uint8_t buf[MOST_SEG_HIGH_MAX + 100], out[MOST_SEG_HIGH_MAX + 100];
 };
 static struct udp_priv g_udp;
 static const struct chs_env *g_env;
@@ -222,7 +222,7 @@ static void udp_close(struct most_link *l)
   l->registered = 0;
 }
 
-static struct most_link g_link_udp = { "udp", udp_open, udp_close, udp_send, udp_send_batch, udp_poll, 0, 0, 0, 0, { 0, 0 }, 0 };
+static struct most_link g_link_udp = { "udp", udp_open, udp_close, udp_send, udp_send_batch, udp_poll, 0, 0, 0, 0, { 0, 0 }, 0, 0, 0, 0 };
 
 struct most_link *most_link_default(void) { return &g_link_udp; }
 

@@ -5,7 +5,7 @@ rle, unrle, px16, rev4, rle16 and unrle16 below are COPIED from tools/hud_c05.py
 (`git show claude/f54-c05-16bit:tools/hud_c05.py`), the maintainer's own tool, whose output the MINI F54 HUD and the 6WB emulation take;
 nothing was changed in them. What this file adds: the colour reduction (the reference uses Pillow's quantize, which is another median cut;
 here the one the unit-side encoder uses: median cut on RGB555, weighted by pixel count, widest axis first, no dithering), the picture
-preparation of hud_c05.py (alpha thresholded at 110 by posterize(), a clear pixel (0,0,0,0) in 0x81 and black in 0x83, pixels() in the
+preparation of hud_c05.py (alpha thresholded at 110 by posterize(), a clear pixel (0,0,0,0) in 0x81 and 0x0000 in 0x83 since clusterhud 0.5.2 (hud_c05.py: black), pixels() in the
 order abgr, 15-bit colours of px16), the padding of the width to a multiple of 4 that rle16 demands, and the comparison.
 
 usage: c05_ref.py <dir>   the directory test_render wrote: list.txt ("name w h colours"), name.argb, name.rle32, name.rle16
@@ -68,7 +68,8 @@ def unrle(data):
 
 
 def px16(r, g, b, a):
-    return 0x8000 if a == 0 else 0x8000 | (r >> 3) << 10 | (g >> 3) << 5 | b >> 3
+    # clusterhud 0.5.2: a clear pixel is 0x0000 (top bit clear = transparent), no longer black 0x8000 as hud_c05.py
+    return 0 if a == 0 else 0x8000 | (r >> 3) << 10 | (g >> 3) << 5 | b >> 3
 
 
 def rev4(d):
@@ -187,7 +188,7 @@ def quantize(px, colours):
         pal = 0x8000 | (s[0] // n) << 10 | (s[1] // n) << 5 | s[2] // n
         for c in b:
             lut[c] = pal
-    return [lut[v & 0x7FFF] for v in px]
+    return [v if v == 0 else lut[v & 0x7FFF] for v in px]  # 0.5.2: a transparent pixel (0x0000) stays transparent
 
 
 def load(dirname, name, w, h):

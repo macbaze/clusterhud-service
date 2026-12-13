@@ -57,7 +57,7 @@ struct svc_area {
   int16_t  pic_x, pic_y;
   uint16_t pic_w, pic_h;
   uint32_t pic_stride;
-  uint8_t  pic_flags, pic_slotno;
+  uint8_t  pic_flags, pic_slotno, pic_colours;
   uint32_t b_rev;
   /* video */
   uint8_t  video_on;

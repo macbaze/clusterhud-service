@@ -954,6 +954,52 @@ static void t_spawn_nosvc(void)
   fk_stop(&f);
 }
 
+/* The started service holds none of the app's descriptors: an app's sockets (a worker's lease socket, its gateway connection)
+ * must not live on in the service (iDriveDeck ShiftDeck in IDEmu lost its gateway that way). */
+static void t_spawn_fds(void)
+{
+  struct fake f;
+  struct msg m;
+  char script[300], res[300], fds[64], line[64] = "";
+  FILE *fp;
+  struct stat st;
+  struct sockaddr_in a;
+  int u, t, i;
+  fk_start(&f);
+  u = socket(AF_INET, SOCK_DGRAM, 0);   /* like the worker's lease socket: bound, not close-on-exec */
+  t = socket(AF_INET, SOCK_STREAM, 0);  /* like its gateway connection */
+  memset(&a, 0, sizeof a);
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  CHECK(u >= 0 && t >= 0 && bind(u, (struct sockaddr *)&a, sizeof a) == 0);
+  CHECK(!(fcntl(u, F_GETFD) & FD_CLOEXEC) && !(fcntl(t, F_GETFD) & FD_CLOEXEC));
+  snprintf(script, sizeof script, "%s/fds-svc.sh", shmdir);
+  snprintf(res, sizeof res, "%s/fds", shmdir);
+  unlink(res);
+  fp = fopen(script, "w");
+  fprintf(fp, "#!/bin/sh\nr=none\nfor i in $CHS_TEST_FDS; do if { true <&$i; } 2>/dev/null; then r=\"held $i\"; fi; done\n"
+              "echo \"$r\" > \"%s.tmp\"; mv \"%s.tmp\" \"%s\"\n", res, res, res);
+  fclose(fp);
+  chmod(script, 0755);
+  snprintf(fds, sizeof fds, "%d %d", u, t);
+  setenv("CHS_TEST_FDS", fds, 1);
+  setenv("CHS_SVC_BIN", script, 1);
+  f.c = chs_open("fd", CHS_ABI);
+  CHECK(fk_want(&f, CHS_M_HELLO, WAIT, &m));
+  for (i = 0; i < 1000 * chs_test_slack() && stat(res, &st) != 0; i++) { chs_poll(f.c, 0); nap(10); }
+  fp = fopen(res, "r");
+  CHECK(fp != 0);
+  if (fp) { if (!fgets(line, sizeof line, fp)) line[0] = 0; fclose(fp); }
+  CHECK(strncmp(line, "none", 4) == 0);
+  if (strncmp(line, "none", 4) != 0) printf("  the service had: %s", line);
+  for (i = 0; i < 100; i++) { chs_poll(f.c, 0); nap(5); } /* collected */
+  fk_stop(&f);
+  close(u);
+  close(t);
+  unsetenv("CHS_SVC_BIN");
+  unsetenv("CHS_TEST_FDS");
+}
+
 static void t_abi(void)
 {
   struct fake f;
@@ -990,6 +1036,7 @@ int main(void)
   t_androidx();
   t_strings();
   t_spawn_nosvc();
+  t_spawn_fds();
   t_abi();
 
   { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", shmdir); if (system(cmd)) {} }

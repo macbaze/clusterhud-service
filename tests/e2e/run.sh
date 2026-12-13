@@ -284,8 +284,8 @@ scenario_g() {
   check "one pixel wider than nominal: TOO_BIG, limit WIDTH = $nw" grep -q "^wide rc=-7 limit=1:$nw:$((nw + 1))\$" "$D/bmp.out"
   nx=$(echo "$nom" | cut -d, -f1); ny=$(echo "$nom" | cut -d, -f2); nh=$(echo "$nom" | cut -d, -f4)
   ex=$(echo "$ext" | cut -d, -f1); ey=$(echo "$ext" | cut -d, -f2); ew=$(echo "$ext" | cut -d, -f3); eh=$(echo "$ext" | cut -d, -f4)
-  check "back end got the nominal picture" grep -q "^show_bitmap d=1 a=2 x=$nx y=$ny w=$nw h=$nh flags=[0-9][0-9]* bytes=[0-9][0-9]* ext=0\$" "$LOG"
-  check "back end got the extended picture" grep -q "^show_bitmap d=1 a=2 x=$ex y=$ey w=$ew h=$eh flags=[0-9][0-9]* bytes=[0-9][0-9]* ext=1\$" "$LOG"
+  check "back end got the nominal picture" grep -q "^show_bitmap d=1 a=2 x=$nx y=$ny w=$nw h=$nh flags=[0-9][0-9]* bytes=[0-9][0-9]* ext=0 colours=0\$" "$LOG"
+  check "back end got the extended picture" grep -q "^show_bitmap d=1 a=2 x=$ex y=$ey w=$ew h=$eh flags=[0-9][0-9]* bytes=[0-9][0-9]* ext=1 colours=64\$" "$LOG"
   check "back end never got the picture beyond the limit" test "$(count "$LOG" "^show_bitmap d=1 a=2 x=$((xmin - 1)) ")" -eq 0
   end_scenario
 }

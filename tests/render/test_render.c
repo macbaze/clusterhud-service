@@ -384,12 +384,13 @@ static void test_c05(const char *dir)
           break;
         }
       }
-    /* 0x83: the 15-bit colour of each pixel (unreduced), black for the clear ones, the width padded */
+    /* 0x83: the 15-bit colour of each pixel (unreduced) with bit 15 set; clear ones 0x0000 (bit 15 is the alpha, 0.5.2), the
+     * width padded with opaque black */
     CHECKF(dec16(out16, n16, pw, h, d16), "%s decode16", pics[i].name);
     if (!pics[i].colours) {
       for (y = 0; y < h; y++)
         for (x = 0; x < pw; x++) {
-          uint32_t v = x < w ? px[y * w + x] : 0, want = (v >> 24) >= 110 && x < w ? 0x8000u | (v >> 19 & 31) << 10 | (v >> 11 & 31) << 5 | (v >> 3 & 31) : 0x8000u;
+          uint32_t v = x < w ? px[y * w + x] : 0, want = x >= w ? 0x8000u : (v >> 24) >= 110 ? 0x8000u | (v >> 19 & 31) << 10 | (v >> 11 & 31) << 5 | (v >> 3 & 31) : 0u;
           if (d16[y * pw + x] != want) {
             CHECKF(0, "%s px16 %u,%u: %04x want %04x", pics[i].name, x, y, d16[y * pw + x], (unsigned)want);
             y = h;
@@ -397,13 +398,15 @@ static void test_c05(const char *dir)
           }
         }
     } else {
-      /* reduced: at most `colours` different values, all with bit 15 set */
+      /* reduced: at most `colours` different values, all with bit 15 set; clear pixels stay 0x0000 and are no colour */
       uint16_t seen[300];
       unsigned ns = 0, k;
       int ok = 1;
       for (y = 0; y < h; y++)
         for (x = 0; x < w; x++) {
           uint16_t v = d16[y * pw + x];
+          if (!v)
+            continue;
           for (k = 0; k < ns && seen[k] != v; k++)
             ;
           if (k == ns && ns < 300)
@@ -483,8 +486,29 @@ static void test_h264(void)
 #endif
 }
 
+
+/* chs_c05_rle16x with bgr: a pure red picture comes out as pure blue (the MINI digital cluster shows it red) */
+static void test_rle16_bgr(void)
+{
+  uint32_t px[8], k;
+  uint8_t a[64], b[64], sc[64];
+  struct chs_picture p;
+  int na, nb;
+  for (k = 0; k < 8; k++) px[k] = 0xFFFF0000u;
+  memset(&p, 0, sizeof p);
+  p.argb = px, p.w = 4, p.h = 2;
+  na = chs_c05_rle16x(&p, 0, 1, a, sizeof a, sc);
+  for (k = 0; k < 8; k++) px[k] = 0xFF0000FFu;
+  nb = chs_c05_rle16(&p, 0, b, sizeof b, sc);
+  CHECK(na > 0 && na == nb && !memcmp(a, b, (size_t)na));  /* rle16 bgr: red sent as blue */
+  for (k = 0; k < 8; k++) px[k] = 0xFF0000FFu;
+  na = chs_c05_rle16x(&p, 0, 0, a, sizeof a, sc);
+  CHECK(na == nb && !memcmp(a, b, (size_t)na));  /* rle16x without bgr = rle16 */
+}
+
 int main(int argc, char **argv)
 {
+  test_rle16_bgr();
   test_text();
   test_scale();
   test_c05(argc > 1 ? argv[1] : 0);

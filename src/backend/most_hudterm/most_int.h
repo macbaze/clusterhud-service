@@ -21,6 +21,8 @@
 /* ---- MOST numbers ------------------------------------------------------------------------------------------------------ */
 
 #define MOST_FB_HUD 0x82
+#define MOST_FB_KOMBI 0xE0  /* KombiInterface (the cluster's own FBlock) */
+#define F_KOMBISEL 0x702    /* its KombiSelection, Set: u16 big-endian (CHS_QUIRK_KOMBI_NAV) */
 enum {
   MOST_OP_SET = 0x0,
   MOST_OP_START_RA = 0x6, /* StartResultAck: every HUDTerminal call */
@@ -53,8 +55,15 @@ enum {
  * [length of the records u16][records]. */
 #define MOST_BATCH_MAX 1000    /* FAMILIES "Batch size about 1000 bytes" */
 #define MOST_REC_MAX 400       /* one record's data at most (packetizer, emu) */
+#define MOST_TX4_SILENT_MS 8000 /* type 4 on probation over DSI: no answer in this long, none taken = failed (issue #46 branch) */
+#define MOST_TXC_FLUSH 0x100   /* TXControl value of the packetizer flush */
 #define MOST_CTRL_SET_MAX 50   /* FAMILIES "Control-channel Set size 50 bytes" */
+#define MOST_SEG_MAX_MIN 64      /* bmp_seg_max: the smallest limit taken (a 248 x 72 strip of ~3 KB then needs ~50 calls) */
+#define MOST_SEG_HIGH_MAX 57344 /* picture bytes in one type-1 C05 call: one MOST High block of up to 61 frames of 1006 (HMIEmu 2026-12-11) */
 #define MOST_TX_TERM 0xFF      /* a call that goes with the terminal's type */
+/* Types 1..3 are the head unit's "async" types (libimp_sys_most_base DSYSMOSTTypes::isAsyncMsg; isCtrlMsg = 0 and 4): all three go
+ * to MOST High. 1 is what CHBFunctionBase::setUseAsynchChannel(true) sets; 2 and 3 only by the switch most_tx (car test, untried). */
+#define MOST_TX_HIGH(x) ((x) >= 1 && (x) <= 3)
 
 /* ---- the link: DSI on the unit, UDP to HMIEmu on the computer, scripted in tests ---------------------------------------- */
 
@@ -72,7 +81,7 @@ struct most_link {
   const char *name;
   int (*open)(struct most_link *l, const struct chs_env *env);
   void (*close)(struct most_link *l);
-  /* one call; tx = DSI transmission type (0 control channel, 1 MOST High single, 4 packetizer) */
+  /* one call; tx = DSI transmission type (0 control channel, 1..3 MOST High single, 4 packetizer) */
   int (*send)(struct most_link *l, uint16_t dst, uint8_t fb, uint8_t inst, uint16_t fkt, uint8_t op, const uint8_t *d,
               uint32_t n, uint8_t tx);
   /* records of one picture, already framed (see above), for one type 4 block */
@@ -83,6 +92,16 @@ struct most_link {
   volatile uint8_t attached, registered, registry; /* registry: a registry was seen */
   volatile uint16_t host_of[2];  /* device of 82/00 and 82/02, 0 = not in the registry */
   void *priv;
+  /* The head unit's packetizer flush after a type 4 batch (DSI: the J5 collects type 4 calls into 0x300 blocks and sends them by its
+   * own timer; CHBFunctionBase::sendPacketizerFlush says "send now"): the function of the batch's last call, type 4, TXControl 0x100,
+   * OpType 0xC, no data. 0 = the link has none (UDP, tests without it). From nbtevo-carplay-advanced fix-issue46-straight-first-point. */
+  int (*flush)(struct most_link *l, uint16_t dst, uint8_t inst, uint16_t fkt);
+  /* batch_async: a batch is not one message the unit answers as one (DSI type 4: separate messages, the answers come when the J5
+   * sends them): the next batch goes without waiting, and the type is decided by the answers as they come (term.c, tx4_*). */
+  uint8_t batch_async;
+  /* batch_tx1 (switch batch_tx1): a batch goes as our own 0x300 block in one type 1 message (OpType 0 Set: length u16, records),
+   * the J5's batching and its timer left out; the unit answers with a 0x300 block of answers (split in term.c). Untested in a car. */
+  uint8_t batch_tx1;
 };
 
 struct most_link *most_link_default(void);       /* link_dsi.c (unit) or link_udp.c (CHS_HOST) */
@@ -134,6 +153,7 @@ struct most_inflight {
   uint16_t fkt, expect, got;
   uint32_t sent_ms, ans_ms;
   uint16_t fk[64];
+  uint8_t rk[64];                  /* their entries in recent[] (a batch that did not go out: unnote) */
 };
 
 struct most_bmpstream {
@@ -151,6 +171,10 @@ struct most_term {
   /* transmission type */
   uint8_t tx, tx_state, tx_forced, tx_kept;
   uint32_t tx_fail_ms;
+  /* type 4 on probation over a batch_async link (issue #46 branch, txSwitch): the first picture call sent since the type changed,
+   * picture calls taken (ResultAck) and refused as not available (0x41). 3 refused or 8 s without an answer, none taken: failed. */
+  uint32_t tx4_first_ms;
+  uint16_t tx4_taken, tx4_na;
 
   /* queue and pacing */
   struct most_call *q;
@@ -177,6 +201,8 @@ struct most_term {
   uint16_t meas_h, meas_w, meas_ht;
   uint8_t meas_ok, meas_err;
   uint32_t meas_ms;
+  uint8_t meas_tries, meas_listen; /* the size series (PR #37): asks so far; a late answer still taken for meas_h */
+  uint32_t meas_next;              /* when the next ask of the series goes */
   uint32_t pic5;                    /* buffer 5's size answer, w << 16 | h (compact bars, PR #39) */
 
   /* what is believed to be on screen */
@@ -207,6 +233,7 @@ struct most_term {
   uint16_t sel_val;
   uint32_t sel_lost_ms, sel_rel_ms;
   uint32_t sel_poll_ms;             /* last HUDSelection Get of our own (factory.c) */
+  uint32_t knav_ms;                 /* last KombiSelection Set of ours (CHS_QUIRK_KOMBI_NAV, term.c) */
   uint8_t factory_last;
 
   /* bitmaps */
@@ -240,7 +267,7 @@ struct most_ctx {
   struct most_term term[2];         /* slot 0 = 82/00, slot 1 = 82/02 */
   int8_t night;                     /* -1 unknown, 0 day, 1 night (24/70 CD7) */
 
-  struct { uint16_t fkt, n; uint32_t h, t; } recent[256]; /* isOurs (1.3.2: 256) */
+  struct { uint16_t fkt, n, dst; uint8_t inst; uint32_t h, t; } recent[256]; /* isOurs (1.3.2: 256) */
   uint32_t recent_n;
 
   /* switches: about the unit only (looks are the apps') */
@@ -256,10 +283,18 @@ struct most_ctx {
   uint32_t scratch_n;
   struct chs_drawing drawing;      /* a drawing fitted to the unit, while it is sent */
   struct chs_drawing kept[2];       /* per terminal: the app's GUIDANCE drawing */
-  uint8_t tmp[32200];               /* one call assembled for the link (switch bmp_seg: up to 32000 + header) */
+  uint8_t tmp[MOST_SEG_HIGH_MAX + 200]; /* one call assembled for the link (a type-1 C05 of up to 56 KB + header) */
   uint8_t sel_poll;                 /* switch hud_sel_poll: ask HUDSelection every 2 s (factory.c) */
-  uint8_t pref_col;                 /* switch bmp_colours: colours of a bitmap after the cut (2..255), a car test; 0 = the profile's */
+  uint8_t knav_off;                 /* switch kombi_nav 0: no KombiSelection Set before pictures (CHS_QUIRK_KOMBI_NAV) */
+  uint8_t pref_col;                 /* switch bmp_colours: colours of a bitmap after the cut (2..255), 1 no cut, a tester's override; 0 = the profile's (0 = none) */
+  uint8_t pref_noclear;             /* switch bmp_noclear 1: no RemoveAll before a C05 once the slot has shown one (C05 replaces it) */
+  uint8_t pref_b2b;                 /* a bitmap's RemoveAll not waited for, its C05 right after (default; switch bmp_b2b 0 = off) */
+  uint8_t pref_bmp_tx4;             /* switch bmp_tx 4: a profile's bmp.most_tx 1 ignored, bitmaps in the type 4 batches (not BATCH_NO_C05) */
   uint16_t pref_seg;                /* switch bmp_seg: type-1 bitmap segment bytes, a test of the real unit; 0 = the rule */
+  uint16_t pref_seg_max;            /* switch bmp_seg_max: no C05 segment longer than this (emulators); 0 = the rule alone */
+  uint16_t pref_wait;               /* switch call_wait: a single call waits for its answer at most this many ms (1..1000), a test of
+                                     * the real unit; 0 = the display's pace_ms (300 if none) */
+  uint8_t tx_mix;                   /* switch most_mix (on by default; 0 = off): on MOST High only the bitmap goes MOST High, the rest type 0 */
   uint8_t direct_foreign;           /* our link delivered another client's drawing call: forwarded messages (SEEN) are not used */
   uint8_t seen_any;                 /* a forwarded message came (logged once) */
 };
@@ -280,6 +315,10 @@ void term_text_override(struct most_ctx *c, struct most_term *t);
 uint16_t most_poly_points(struct most_ctx *c, struct most_term *t);
 uint16_t most_poly_count(struct most_ctx *c, struct most_term *t, uint8_t area);
 uint8_t most_poly_flags(struct most_ctx *c, struct most_term *t, uint8_t area);
+/* colours a bitmap is cut to before coding, 0 = none: the pref bmp_colours (a tester's override, 1 = none), else the client's
+ * chs_bitmap.colours (2..255; p NULL: none), else the profile's (0 everywhere since 0.5.9); 0 for format 0x81, which is never
+ * cut. With p NULL it is what chs_bitmap_info.colours reports: the cut forced whatever the client asks */
+uint8_t most_bmp_colours(const struct most_ctx *c, const struct chs_profile_bitmap *b, const struct chs_picture *p);
 uint8_t most_text_roles(struct most_ctx *c, struct most_term *t, uint8_t area);
 uint16_t most_bar_handle(struct most_ctx *c, struct most_term *t);
 void most_buffer(struct most_ctx *c, struct most_term *t, uint16_t *w, uint16_t *h, uint8_t *src);
@@ -296,15 +335,16 @@ int term_call_ext(struct most_ctx *c, struct most_term *t, uint16_t fkt, const u
 void term_end_group(struct most_term *t);
 void term_drop_queue(struct most_term *t);
 void term_pump(struct most_ctx *c, struct most_term *t);
+/* ms until term_pump may send the next single call (call_wait), -1 when nothing waits on the time */
+int term_wait_left(struct most_ctx *c, struct most_term *t);
 int term_idle(const struct most_term *t);
 void term_on_rx(struct most_ctx *c, const struct most_rx *rx);
 void term_on_seen(struct most_ctx *c, const struct most_rx *rx); /* CHS_M_SEEN: what another process saw (factory signs) */
 uint8_t term_tx(const struct most_ctx *c, const struct most_term *t); /* type the next picture goes with */
+uint8_t term_call_tx(const struct most_ctx *c, const struct most_term *t, uint8_t tx, uint8_t flags); /* most_mix applied */
 void term_load_state(struct most_ctx *c, struct most_term *t);
 void term_take_learnt(struct most_ctx *c, struct most_term *t);
 void term_use_map(struct most_ctx *c, struct most_term *t, const struct most_map *m, uint8_t how, const char *why);
-void note_sent(struct most_ctx *c, uint16_t fkt, const uint8_t *d, uint32_t n, const uint8_t *ext, uint32_t ext_n);
-int is_ours(struct most_ctx *c, uint16_t fkt, uint32_t hash, uint32_t n);
 
 /* state files under $CLUSTERHUD_HOME/state */
 int most_state_read(struct most_ctx *c, const char *name, char *buf, unsigned n);

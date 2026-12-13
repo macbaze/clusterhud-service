@@ -31,5 +31,8 @@ void pip_out_pump(void);
  * navigation's own picture on that display is seen again; the next pip_out_begin() shows it. udp: nothing to do. */
 void pip_out_hide(void);
 int  pip_out_busy(void);
+/* One line for the log: frames out (screen: posted; udp: sent whole), frames given up with the call that failed last and its
+ * errno, and (screen) whether the window is visible. */
+void pip_out_report(char *b, unsigned cap);
 
 #endif

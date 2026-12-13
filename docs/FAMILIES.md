@@ -23,6 +23,9 @@ Reference documents for the detail behind these tables:
 | FBlock | 0x82 HUDTerminal, instance 0x00 and (some cars) 0x02 | car |
 | Default transmission type | 4 (batch function 0x300 over MOST High) | emu, ref |
 | Fallback | type 1 (one MOST High message a call) on probation, then type 0 (control channel, wait for the answer before the next call) | car |
+| Types 2 and 3 | the head unit's DSI library counts 1, 2 and 3 as MOST High ("async": `DSYSMOSTTypes::isAsyncMsg`) and 0 and 4 as control (`isCtrlMsg`); its own `setUseAsynchChannel(true)` sets 1. In `most` (006) 1, 2 and 3 take one and the same path: a queue per MHP connection keyed on destination, FBlock, instance, function and OpType, the type passed on unchanged to the MOST chip (J5); above 4 is discarded. Any difference between them is the J5's. Not used by default; `most_tx` 2 / 3 forces one for a car test against 1. Type 3 may suit C05 segments of up to 4000 bytes | fw; 3: ? |
+| Type 4 answers | may come seconds late: the head unit's MOST chip decides when a packetizer batch goes out; allow up to 10 s before calling a batch unanswered | fw, ? |
+| Small bitmaps | a C05 whose whole message (10-byte header + data) fits 45 bytes can go on the control channel even when bitmaps otherwise go over MOST High | ? |
 | Points per polygon | 40 in a batch; on the control channel 96 as nbtevo-carplay-advanced 1.5.2 sends them (99 accepted by the function itself), except mini-digital: 10 | car, emu |
 | Batch size | about 1000 bytes | emu |
 | Control-channel Set size | 50 bytes | emu |
@@ -59,8 +62,9 @@ Reference documents for the detail behind these tables:
 | Bitmap origin range | x down to -158 | car |
 | Bitmap extended box | about 410x119 visible at x = -158, y = 0 | car |
 | Extended covers | GUIDANCE (layer order frame3 > frame2/frame1; speed and limit stay on top) | car |
-| Colours after conversion | 8 (median cut) by default; 64, 128 and no cut (`bmp_colours`) look better and cost about the same time | car 2026-12-09 |
+| Colours after conversion | the client's `chs_bitmap.colours` since 0.5.9: the service median-cuts to that many (2..255), 0 = as given (within ARGB1555); up to 0.5.8 always 8 on the MINI units, which banded smooth pictures, while 64, 128 and no cut looked better at about the same time. The tester pref `bmp_colours` overrides the client | car 2026-12-09 |
 | Segment bytes | 438 per call on the control channel; over MOST High (type 1) one call of 2002 bytes and more: the unit JOINS the blocks (one C05 of ~20 KB drew whole; both emulators draw only the first 2002 bytes) | car 2026-12-09 |
+| Segment cap (pref) | `bmp_seg_max` holds every C05 segment to at most that many bytes (64 up to the rule; default: the rule alone, 438 here). IDEmu's master mode drops MOST messages of 497 bytes and more on channel 25, so 438 is close to its edge there: `bmp_seg_max 400`. A car needs none | emu |
 | Time per picture | type 0: ~100 ms a call (248x116 bands: 17 calls, 1.8 s); type 1: 7 KB in one call 0.7 s with a first picture's 4 extra calls; later pictures (C05 + one call) 200-400 ms, full width, any colour count | car 2026-12-09 |
 | SIDE and MAP | same surface 0x13: they exclude each other | car |
 | Needs | HUD coded; guidance needs HUDSelection Navi flag | car |
@@ -81,8 +85,16 @@ Reference documents for the detail behind these tables:
 | Transport | MOST, instance 0x00; type 4, then type 1; **no type 0** (it answers ErrorAck 0x41) | emu, ref |
 | Displays | cluster 368x480; HUD 480x240 when fitted | emu |
 | Polygons | kinds 2 and 3 only; 10 points per record on the control channel, 40 in a batch | emu |
+| GUIDANCE box | (35,15)–(85,65) in a 120x72 buffer (ImageGetSize is refused, so it is never measured; the buffer size is a type-4 answer of the same cluster in a Supra report; the 6WA box drew the arrow too large and cut off on a car, 2026-12-12; 1.5.x's MINI box, issue #41) | car, ref |
 | Quirk | a filled polygon whose first point lies on a straight upward edge stops the display for good: drop straight-line points before sending | emu |
-| Bitmap format | C05 format 0x83; no consumer found in the HMI, treat as unsupported until seen | emu |
+| Bitmap format | C05 format 0x83 (16-bit RLE), sent as type-4 batch records (on the control channel only segment 1 is taken, the rest answer 0x40); red and blue show swapped: sent blue first | emu |
+| Bitmap surface | junction view 0x13 of frame 3 (TopFrame3 0x10): shows after SetVisibility 0x10 and 0x13 and SwitchVisibility hide 0x14 show 0x13 (nbtevo-carplay-advanced docs/in-car-runbook.md 1b, 2026-11-30) | emu |
+| Top frames | the guidance frame (TopFrame 1) and frame 3 with the junction view exclude each other: both shown, they took turns on a car (the map blinked at its picture rate while the arrow was drawn, 2026-12-12). While a MAP picture is up the guidance frame is hidden and not drawn; the arrow comes back when the map is cleared (`CHS_QUIRK_FRAMES_EXCL`) | car |
+| Navigation view | the pictures and guidance frames show only while the cluster's KombiSelection is navigation (0x0400). The service sends **E0/0 702 Set `04 00`** (exactly 2 bytes, big-endian) before the first picture call of a run and every 30 s while pictures go (`CHS_QUIRK_KOMBI_NAV`; switch `kombi_nav` = `0` turns it off). The graphics unit passes it to its function processor (link 1B36), which sends KombiSelection back (link 1A1D); `00 04` takes the view away. The HMI's start value 0x7FFF already counts as navigation, so in emulation pictures draw without it; in a car a tester's sample video showed 2 times out of many | emu, fw |
+| Bitmap box | x / y ignored: a fixed origin about (9, 335) of the 368x480 display; width a multiple of 4; largest fully visible about 359x145, used as 356x144; opaque (no colour key) | emu |
+| Bitmap cap | 60000 bytes compressed (segments past it are dropped) | emu |
+| Segment on MOST High | 57344 bytes (56 KB) a C05 call with type 1: one MOST High block; the cluster grants up to 61 frames of 1006 bytes a block for C05 (60 KB), so a whole full-colour picture goes as one call. Emulation 2026-12-11 (fixed MediaLB model and MOST High stand-in): 4 to 56 KB in one call each drew whole; 60 KB (62 frames) needs a second block and did not draw. Car unmeasured (plugin's Size probe). Bitmaps go as type 1 while the small calls stay on type 4 (as on the 6WB); switch bmp_tx 4 keeps them in the type 4 batches (390-byte records) | emu |
+| Colours after conversion | the client's `chs_bitmap.colours`, as the MINI F54 HUD; 8 up to 0.5.8 | choice |
 | Colours | one map for all (5 = green) | emu |
 | Colour table | HUD_COLOURS.md MINI digital: one table for cluster and HUD, day and night; tones route 5, context 5, effect 5 | fw |
 | Picture-in-picture | none (layout constant 3) | emu |
@@ -120,10 +132,13 @@ Reference documents for the detail behind these tables:
 | Bitmap origin (HUD) | junction-view origin at plane (196,62); x ≥ -196, y ≥ -62 | emu |
 | Bitmap extended box (HUD) | 482x211 at (-194,-49) | emu |
 | Segment bytes | 200 on the control channel, 2002 as type 1 over MOST High | emu, ref |
+| Segment on MOST High | 57344 bytes (56 KB) a C05 call with type 1: one MOST High block (the cluster grants 65 frames of 1006). The 2002 above was an emulator limit (HMIEmu MOST High stand-in, fixed 2026-12-11: 57.6 KB drew in one call). Car unmeasured | emu |
 | GUIDANCE box (HUD, instance 0x02) | not known; (88,12) 56x70 used as a guess | ? |
 | Slot buffer | 135,540 bytes; a second C05 replaces the first | emu |
 | Batch | 0x300 refuses C05: bitmaps go as type 1 | emu |
 | Distance bar | 0x227 `[instance][i32 0..255][02]`; drawings carry 0..254 (255 = hide the bar); shown on the cluster and the HUD | ref |
+| Distance bar set-up | BMW navigation sets bar 0x35 (Bargraph_11_1) up with PotentiometerSetRange 0x229 (unit 1, 0..255, exponent 2) and PotentiometerSetType (align 3, visible 1) at HUD start; the Bargraph_13_1 set takes unit 0. A bar of our own needs the same before 0x227 | ? |
+| IsVisible 0x205 | not answered: do not use it to probe handles here | ? |
 | Micro map | 412x329, polygons only, up to 3000 | emu |
 
 ## bmw-l6bo — F01/F10-era and Rolls-Royce variants of the 6WB cluster
@@ -182,4 +197,6 @@ Reference documents for the detail behind these tables:
 ## Generic profiles
 
 - `generic-most`: used when HUDTerminal answers but no family matches. Handles as learnt, GUIDANCE box fitted from the measured picture size, type 4 with fallback, no bitmaps until a C04 answer gives a size.
-- `generic-someip`: 0xB006 reachable, family unknown. Guidance only.
+- `generic-someip`: 0xB006 reachable, family unknown. Guidance only. Left as soon as the family is measured: double answers name
+  supra-mid; the size the display sink asks for (B009 event 8001) names the one family with that sink (g30-high 620 x 313 on the
+  cluster or 277 x 160 on the HUD, supra-mid 460 x 237; a G30 with a HUD asked for 277 x 160, car). A `family` pref decides instead.
