@@ -287,7 +287,10 @@ static void vm_close(struct most_link *l)
   l->registered = 0; /* the connection stays: the library aborts on a second disconnect */
 }
 
-static struct most_link g_link_vmost = { "vmost", vm_open, vm_close, vm_send, vm_send_batch, vm_poll, 0, 0, 0, 0, { 0, 0 }, 0 };
+/* flush = 0: this link flushes vmostd's packetizer itself, in vm_send and vm_send_batch (V.flush); the DSI "send now" message
+ * is the other head unit's way (most_int.h). batch_async, batch_tx1: 0. */
+static struct most_link g_link_vmost = { "vmost", vm_open, vm_close, vm_send, vm_send_batch, vm_poll, 0, 0, 0, 0, { 0, 0 }, 0,
+                                         0, 0, 0 };
 
 #ifdef CHS_LINUX
 struct most_link *most_link_default(void) { return &g_link_vmost; }
