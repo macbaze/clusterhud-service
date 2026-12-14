@@ -50,6 +50,12 @@ static char *g_envp[8];
 static char g_ld[1024];
 static char g_path[] = "PATH=/bin:/usr/bin:/sbin:/usr/sbin:/usr/local/bin";
 
+/* chs_poll() calls this on every platform since clusterhud 0.5 (the service became the app's own child on the computer
+ * and on QNX). Here it never is: nothing to collect. */
+void chs_spawn_reap(void)
+{
+}
+
 static int put(char *dst, int at, int cap, const char *s)
 {
   while (*s && at < cap - 1) dst[at++] = *s++;
