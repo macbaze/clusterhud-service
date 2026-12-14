@@ -740,7 +740,7 @@ static void t_registry(void)
   run(1000);
   dump("registry");
   CHECK(count("00 t0 21d:001f") == 1 && count("02 t0 21d:001f") == 1);
-  CHECK(count("00 t0 204:002000") == 1 && count("00 t0 204:001f01") == 1); /* NEEDS_SETVIS: 204 of both planes */
+  CHECK(count("00 t0 204:002000") == 0 && count("00 t0 204:001f01") == 0); /* 0.5.11: the swap alone, no 204 of the planes */
   /* the HUD's box: (88,12)-(144,82) of the plane */
   STUB(count("02 t0 21d:001f0000030300580052") == 1);
   CHECK(count("02 t0 21d:001f000003") == 1); /* the HUD plane drawn, in kind 3 */
@@ -1410,7 +1410,7 @@ static void t_bitmap(void)
   run(3000);
   STUB(count("02 t1 c05:002cff3effcf8101") == 1 && count("02 t1 c05:") == 1); /* one call: was 13 of 2002 bytes */
   CHECK(count("02 t1 c05:002cff3effcf8101") == 1); /* type 1, format 81, at (-194,-49) */
-  CHECK(count("20e:002d002c") == 1 && count("204:002d00") == 1);
+  CHECK(count("20e:002d002c") == 1 && count("204:002d00") == 0); /* 0.5.11: the swap hides the other slot, no 204 */
   close_be();
 }
 
@@ -1742,6 +1742,75 @@ static void t_bar(void)
   B->show_drawing(C, CHS_DISPLAY_CLUSTER, CHS_AREA_GUIDANCE, &g_dr, &g_lim);
   run(500);
   CHECK(same_log("00 t0 204:003500\n"));
+  /* 0.5.11: a new arrow (a whole picture) with the same bar sends neither 227 nor 204 of the bar */
+  g_dr.bar = 100;
+  B->show_drawing(C, CHS_DISPLAY_CLUSTER, CHS_AREA_GUIDANCE, &g_dr, &g_lim);
+  run(500);
+  clear_log();
+  g_dr.pt[1].y++;
+  CHECK(B->show_drawing(C, CHS_DISPLAY_CLUSTER, CHS_AREA_GUIDANCE, &g_dr, &g_lim) == CHS_OK);
+  run(1000);
+  CHECK(count("00 t0 21d:") >= 1 && count(" 227:") == 0 && count(" 204:0035") == 0);
+  close_be();
+}
+
+/* 0.5.11: a C05 hides the bar with one call when it starts; the bar stays hidden while the picture is up and comes back after it */
+static void t_bar_bitmap(void)
+{
+  struct chs_guidance g = guid(CHS_MAN_TURN, CHS_DIR_RIGHT, 250, "Ringstrasse", 1);
+  static uint32_t px[64 * 32];
+  struct chs_picture p;
+  struct chs_limit lim;
+  unsigned k;
+  wipe();
+  set_pref("family", "bmw-6wb");
+  set_pref("most_tx", "0");
+  cluster(0x0101, 0x0102);
+  CHECK(open_be() == 0);
+  run(500);
+  draw_of(CHS_DISPLAY_HUD, &g);
+  g_dr.bar = 128;
+  CHECK(B->show_drawing(C, CHS_DISPLAY_HUD, CHS_AREA_GUIDANCE, &g_dr, &g_lim) == CHS_OK);
+  run(1000);
+  CHECK(count("02 t0 204:003501") == 1);
+  for (k = 0; k < 64 * 32; k++) px[k] = 0xff00ff00u;
+  memset(&p, 0, sizeof p);
+  p.argb = px, p.w = 64, p.h = 32;
+  p.x = -194, p.y = -49, p.flags = CHS_BMP_EXTENDED;
+  clear_log();
+  k = (unsigned)B->show_bitmap(C, CHS_DISPLAY_HUD, CHS_AREA_MAP, &p, &lim);
+  if ((int)k != CHS_OK) printf("show_bitmap %d (limit %u)\n", (int)k, (unsigned)lim.what);
+  CHECK((int)k == CHS_OK);
+  run(2000);
+  dump("bar_bitmap");
+  CHECK(count("02 t0 204:003500") == 1); /* one hide */
+  clear_log();
+  g_dr.bar = 120; /* a new value while the picture is up: still hidden, nothing about the bar sent */
+  B->show_drawing(C, CHS_DISPLAY_HUD, CHS_AREA_GUIDANCE, &g_dr, &g_lim);
+  run(1000);
+  CHECK(count(" 227:") == 0 && count(" 204:0035") == 0);
+  clear_log();
+  B->clear(C, CHS_DISPLAY_HUD, CHS_AREA_MAP);
+  run(1500);
+  dump("bar_back");
+  CHECK(count("02 t0 227:00350000007802") == 1 && count("02 t0 204:003501") == 1); /* back with the drawing's value */
+  close_be();
+}
+
+/* 0.5.11: the 6WB cluster's picture buffer is not asked for its size (its answer was never used) */
+static void t_6wb_no_measure(void)
+{
+  struct chs_guidance g = guid(CHS_MAN_TURN, CHS_DIR_RIGHT, 250, "Ringstrasse", 1);
+  wipe();
+  set_pref("family", "bmw-6wb");
+  set_pref("most_tx", "0");
+  cluster(0x0101, 0);
+  CHECK(open_be() == 0);
+  run(500);
+  draw_of(CHS_DISPLAY_CLUSTER, &g);
+  CHECK(B->show_drawing(C, CHS_DISPLAY_CLUSTER, CHS_AREA_GUIDANCE, &g_dr, &g_lim) == CHS_OK);
+  run(3000);
+  CHECK(count("00 t0 21d:") >= 1 && count(" c04:001f") == 0);
   close_be();
 }
 
@@ -2132,7 +2201,7 @@ static void t_outline(void)
   run(1000);
   dump("outline");
   CHECK(count(" 219:001f06\n") + count(" 219:002006\n") == 1);  /* line width 6 */
-  CHECK(count(" 218:001f04\n") + count(" 218:002004\n") == 1);  /* line colour: the route's index */
+  CHECK(count(" 218:") == 0);  /* no line colour: kind 2 is always grey on a 6WB (KIND2_GREY, 0.5.11) */
   CHECK(count(" 21d:001f00000303") + count(" 21d:002000000303") == 1); /* the filled triangle, kind 3 */
   CHECK(count(" 21d:001f00010204") + count(" 21d:002000010204") == 1); /* the outline, kind 2, closed by its first point */
   /* filled only: width 0, no line colour (1.5.2) */
@@ -2440,6 +2509,8 @@ int main(void)
   T(t_tones);
   T(t_limits);
   T(t_bar);
+  T(t_bar_bitmap);
+  T(t_6wb_no_measure);
   T(t_side_marker);
   T(t_clear_helper);
   T(t_caps_levels);

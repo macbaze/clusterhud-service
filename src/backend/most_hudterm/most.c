@@ -282,7 +282,7 @@ void most_set_profile(struct most_ctx *c, const struct chs_profile *p, uint8_t s
 static void read_prefs(struct most_ctx *c)
 {
   char w[24];
-  uint32_t v[2];
+  uint32_t v[3];
   int i;
   c->pref_tx = -1;
   if (!most_pref_word(c, "most_tx", w, sizeof w) && w[0] >= '0' && w[0] <= '4' && !w[1]) {
@@ -301,6 +301,13 @@ static void read_prefs(struct most_ctx *c)
   if (most_pref_num(c, "bmp_colours", v, 1) == 1 && v[0] >= 1 && v[0] <= 255) { /* 1: no cut, all 32768 colours of RGB555 */
     c->pref_col = (uint8_t)v[0];
     most_log(c, 1, "most: bitmaps in %u colours (switch bmp_colours; 1 = no cut)", (unsigned)c->pref_col);
+  }
+  /* bmp_bits "R G B" (each 1..8): the bits a 32-bit (0x81, 6WB) picture keeps of each channel when no colour count cuts it; "8 8 8"
+   * sends every colour (the profile's: 6WB 4 4 4, 4096 colours) */
+  c->pref_bits = 0;
+  if (most_pref_num(c, "bmp_bits", v, 3) == 3 && v[0] >= 1 && v[0] <= 8 && v[1] >= 1 && v[1] <= 8 && v[2] >= 1 && v[2] <= 8) {
+    c->pref_bits = (uint16_t)(v[0] << 8 | v[1] << 4 | v[2]);
+    most_log(c, 1, "most: 32-bit bitmaps with %u %u %u bits a channel (switch bmp_bits)", (unsigned)v[0], (unsigned)v[1], (unsigned)v[2]);
   }
   /* on by default since 0.5.2 (F54 2026-12-11: ~110 ms a picture instead of ~200, drawn cleanly); bmp_b2b 0 waits for the clear's
    * answer as before */
@@ -327,7 +334,7 @@ static void read_prefs(struct most_ctx *c)
     most_log(c, 1, "most: bitmap segments of at most %u bytes (switch bmp_seg_max)", (unsigned)c->pref_seg_max);
   }
   /* call_wait (tester option "Wait time"): the next single call goes when the answer comes or after this many ms, whichever is first
-   * (default: the profile's pace_ms, 300 ms if none); the F54 answers a C05 in about 100 ms (2026-12-11) */
+   * (default: the profile's pace_ms, 100 ms everywhere); the F54 answers a C05 in about 100 ms (2026-12-11) */
   c->pref_wait = 0;
   if (most_pref_num(c, "call_wait", v, 1) == 1 && v[0] >= 1 && v[0] <= 1000) {
     c->pref_wait = (uint16_t)v[0];
@@ -562,13 +569,20 @@ static int most_area_info(void *ctx, uint8_t d, uint8_t a, struct chs_area_info 
   return CHS_OK;
 }
 
+/* the colour count of a picture's median cut, the same rule for 0x81 and 0x83 pictures (0x81 had none up to 0.5.10) */
 uint8_t most_bmp_colours(const struct most_ctx *c, const struct chs_profile_bitmap *b, const struct chs_picture *p)
 {
-  if (b->c05_format == 0x81) return 0;
   if (c->pref_col) return c->pref_col == 1 ? 0 : c->pref_col;
   if (!p) return 0;
   if (p->colours) return p->colours == 1 ? 0 : p->colours;
   return b->colours;
+}
+
+/* a 0x81 picture's fixed cut (bits kept a channel, 0xRGB) when no count cuts it: the switch bmp_bits, else the profile's */
+uint16_t most_bmp_bits(const struct most_ctx *c, const struct chs_profile_bitmap *b)
+{
+  if (b->c05_format != 0x81) return 0;
+  return c->pref_bits ? (c->pref_bits == 0x888 ? 0 : c->pref_bits) : b->rgb_bits;
 }
 
 static void fill_probe(struct most_ctx *c, struct most_term *t, const struct chs_profile_bitmap *b, struct chs_bitmap_info *out)

@@ -18,7 +18,9 @@ struct chs_profile_bitmap {
                                                               * (every profile since 0.5.9: chs_bitmap.colours decides, pref
                                                               * bmp_colours overrides both) */
   uint8_t  replaces, most_tx, slots, nominal_covers;
-  uint8_t  extended_covers, c05_format, reserved[2];
+  uint8_t  extended_covers, c05_format;
+  uint16_t rgb_bits;           /* format 0x81: bits kept of each channel, 0xRGB (0x444 = 4096 colours), when no count is asked;
+                                * 0 = all 8 (the switch bmp_bits overrides it) */
   uint32_t surface;            /* MOST handle or SOME/IP resource the picture goes to, 0 = learnt */
   struct chs_box nominal;
   int16_t  x_min, y_min, x_max, y_max;
@@ -90,7 +92,7 @@ struct chs_profile {
 #define CHS_QUIRK_BATCH_NO_C05     0x0004u /* 0x300 batch refuses C05: bitmaps go type 1 or control channel */
 #define CHS_QUIRK_DOUBLE_ANSWER    0x0008u /* every SOME/IP request is answered twice (Supra) */
 #define CHS_QUIRK_KIND2_GREY       0x0010u /* polygon kind 2 is always grey: use kind 3 (6WB) */
-#define CHS_QUIRK_NEEDS_SETVIS     0x0020u /* SetVisibility as well as the buffer swap (6WB) */
+/* 0x0020 was CHS_QUIRK_NEEDS_SETVIS (6WB, SetVisibility as well as the buffer swap): removed in 0.5.11, the swap shows the plane */
 #define CHS_QUIRK_NO_BAR           0x0040u /* distance bar accepted but shows nothing (F54) */
 #define CHS_QUIRK_TEXT_FIRST       0x0080u /* frames 11-13 layout */
 #define CHS_QUIRK_C05_BGR          0x0100u /* C05 0x83 pictures show red and blue swapped: sent blue first (MINI digital) */

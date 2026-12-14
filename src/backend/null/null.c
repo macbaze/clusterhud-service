@@ -255,7 +255,7 @@ static int null_area_info(void *ctx, uint8_t d, uint8_t a, struct chs_area_info 
   return CHS_OK;
 }
 
-static void fill_probe(const struct chs_profile_bitmap *b, uint8_t source, struct chs_bitmap_info *out) {
+static void fill_probe(const struct chs_profile *pr, const struct chs_profile_bitmap *b, uint8_t source, struct chs_bitmap_info *out) {
   memset(out, 0, sizeof *out);
   if (!b->supported) return;
   out->supported = 1;
@@ -273,6 +273,19 @@ static void fill_probe(const struct chs_profile_bitmap *b, uint8_t source, struc
   out->nominal_covers = b->nominal_covers;
   out->extended_covers = b->extended_covers;
   out->max_segment_bytes = b->max_segment_bytes;
+  /* the MOST back end's rule on its default type 4 (draw.c bmp_seg_rule), so the same family reports the same figures on both:
+   * bitmaps that never go in a batch (BATCH_NO_C05, or bmp.most_tx 1) go as type 1 in segments of max_segment_high_bytes, else 2002;
+   * the others in the batch, 390 bytes a record. Up to 0.5.10 the profile's max_segment_bytes (the 6WB's 2002 against 57344). */
+  if (pr && b->c05_format) {
+    uint32_t big = b->max_segment_high_bytes ? b->max_segment_high_bytes : 2002;
+    if ((pr->quirks & CHS_QUIRK_BATCH_NO_C05) || b->most_tx == 1) {
+      out->most_tx = 1;
+      out->max_segment_bytes = big;
+    } else {
+      out->most_tx = 4;
+      out->max_segment_bytes = 390;
+    }
+  }
   out->max_picture_bytes = b->max_picture_bytes;
   /* calls_per_picture / ms_per_picture stay 0: nothing is sent, nothing is timed */
   out->video = b->video;
@@ -288,8 +301,8 @@ static int null_bitmap_probe(void *ctx, uint8_t d, uint8_t a, struct chs_bitmap_
   if (!valid(d, a)) return CHS_E_ARG;
   b = &n->prof->display[d].area[a].bmp;
   if (n->measure) {
-    if (n->probe_state[d][a] == 2) { fill_probe(b, CHS_SRC_MEASURED, out); return 1; }
-    fill_probe(b, CHS_SRC_PROFILE, out);
+    if (n->probe_state[d][a] == 2) { fill_probe(n->prof, b, CHS_SRC_MEASURED, out); return 1; }
+    fill_probe(n->prof, b, CHS_SRC_PROFILE, out);
     if (n->probe_state[d][a] == 0) {
       n->probe_state[d][a] = 1;
       n->probe_ticks[d][a] = 0;
@@ -297,7 +310,7 @@ static int null_bitmap_probe(void *ctx, uint8_t d, uint8_t a, struct chs_bitmap_
     }
     return 0;
   }
-  fill_probe(b, CHS_SRC_PROFILE, out);
+  fill_probe(n->prof, b, CHS_SRC_PROFILE, out);
   return 1;
 }
 

@@ -66,6 +66,9 @@ int chs_c05_rle16(const struct chs_picture *p, uint8_t colours, uint8_t *out, ui
 int chs_c05_rle16x(const struct chs_picture *p, uint8_t colours, uint8_t bgr, uint8_t *out, uint32_t max, uint8_t *scratch);
 /* Format 0x81: 32-bit RLE, ABGR, as the 6WB units take it. */
 int chs_c05_rle32(const struct chs_picture *p, uint8_t *out, uint32_t max, uint8_t *scratch);
+/* ... with a colour cut: colours 2..255 median-cuts it (as 0x83's; scratch then needs w x h x 2 bytes), else rgb_bits 0xRGB keeps
+ * that many bits of each channel (1..7; 8 or 0 = the channel as given; 0x444 = 4096 colours); colours 0 and rgb_bits 0 = rle32 */
+int chs_c05_rle32x(const struct chs_picture *p, uint8_t colours, uint16_t rgb_bits, uint8_t *out, uint32_t max, uint8_t *scratch);
 
 /* Scale src into dst (both ARGB8888), keeping the aspect, filling the rest
  * with `fill`. Nearest neighbour is enough. */

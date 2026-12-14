@@ -397,12 +397,14 @@ static inline void chs_shared(const char *path, unsigned mode) { (void)path; (vo
 #define SCREEN_PROPERTY_BUFFER_SIZE     5  /* [F] LMS 0x12550c, 0x1292b0 (named); EVA 0x1389ec (named error) */
 #define SCREEN_PROPERTY_DISPLAY        11  /* [F] LMS 0x129394 "screen_set_window_property_pv( win, SCREEN_PROPERTY_DISPLAY,
                                             * (void **)&dpy )"; EVA 0x1386d0 (named error): the value is a pointer to the handle */
+#define SCREEN_PROPERTY_GLOBAL_ALPHA   16  /* [F] LMS sets it on the windows it manages (named in its log strings); 0..255 */
 #define SCREEN_PROPERTY_FORMAT         14  /* [F] EVA 0x138718 (named error), SW 0xbd74 (named error), DT 0x103120 */
 #define SCREEN_PROPERTY_ID_STRING      20  /* [F] LMS 0x125264 (named), EVA 0x138740 (named error), DT 0x103148: (win, 20, len, str) */
 #define SCREEN_PROPERTY_POINTER        34  /* [F] EVA 0x138b20 (named error), dev-videocapture 0x104f64 "Error: SCREEN_PROPERTY_POINTER" */
 #define SCREEN_PROPERTY_POSITION       35  /* [F] LMS 0x125f04 (named), DT 0x103104 */
 #define SCREEN_PROPERTY_RENDER_BUFFERS 37  /* [F] EVA 0x138a2c (named error), DT 0x102404 (the buffer it then posts) */
 #define SCREEN_PROPERTY_SIZE           40  /* [F] LMS 0x12614c, 0x129474 (named); DT 0x101f2c on a display: its width, height */
+#define SCREEN_PROPERTY_SOURCE_SIZE    42  /* [F] LMS reads and sets it on every window it manages (named in its log strings, with SOURCE_POSITION 41) */
 #define SCREEN_PROPERTY_STRIDE         44  /* [F] EVA 0x138a70 (named error); LMS 0x124ab8 after POINTER */
 #define SCREEN_PROPERTY_TRANSPARENCY   46  /* [F] SW 0xaf70, 0xaf94 (named error), dev-videocapture 0x105238 */
 #define SCREEN_PROPERTY_USAGE          48  /* [F] EVA 0x1386f8 (named error), DT 0x1030b8 */
@@ -411,9 +413,11 @@ static inline void chs_shared(const char *path, unsigned mode) { (void)path; (vo
 #define SCREEN_PROPERTY_DISPLAY_COUNT  59  /* [F] LMS 0x12adfc (named), EVA 0x138684 (named error), DT 0x101efc */
 #define SCREEN_PROPERTY_DISPLAYS       60  /* [F] LMS 0x12ae30 (named), EVA 0x1386b8 (named error), DT 0x101f1c: fills an array
                                             * of DISPLAY_COUNT handles */
+#define SCREEN_FORMAT_RGBA8888          8  /* [F] DT / LMS pass 8; the head unit's navigation video window is RGBA too (reference) */
 #define SCREEN_FORMAT_RGBX8888          9  /* [F] SW 0xbd74 (FORMAT 9, named error); bin/screen's format-name table lists
                                             * BYTE..AYUV in the header's order, RGBX8888 9th; graphics-*.conf: display 2 takes
                                             * "rgba8888 rgbx8888 nv12". RGBA8888 = 8 is what DT/LMS pass. */
+#define SCREEN_TRANSPARENCY_SOURCE      0  /* a new window's own value; the one the head unit's navigation video window keeps (reference) */
 #define SCREEN_TRANSPARENCY_NONE        4  /* [F] SW 0xaf70 and dev-videocapture 0x105238 pass 4 (header: 4 = NONE, source
                                             * pixels replace the destination; 3 would be SOURCE_OVER blending) */
 #define SCREEN_USAGE_READ          (1 << 1) /* [F] DT 0x1030b8: a window with usage 0xE = READ|WRITE|NATIVE; EVA logs

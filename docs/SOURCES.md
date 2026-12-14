@@ -10,6 +10,8 @@ nbtevo-carplay-advanced as a whole is published under PolyForm Noncommercial, an
 
 **Never copy, port or paraphrase** code from NBT-AAD (Sq00ky/Supra-iDrive6-Android-Auto, PolyForm Noncommercial) or from files that are ports of it. In nbtevo-carplay-advanced those are: `src/kombi.h`, `src/kombitemplate.h`, `src/rgkombi.cpp`, `src/cprestart.h`, the KOMBI part of `src/probe.cpp`, and on branches `src/pip*.h`, `src/pipplayer.*`, `src/pipdecoder.h`, `src/pipscreen.h`, `src/pipapi.h`. They may be run to compare behaviour on the wire; their text is not a source. The SOME/IP back ends are written from the protocol documents named below.
 
+**Exception, decided by the maintainer for package G (0.5.10):** NBT-AAD's car-verified *observed values* (the picture-in-picture resource size and flags, the type-7 maneuver's field layout, the metadata row's bytes and the Screen window's title, format and z-order) may be read as a reference and written into `docs/PIP_MODELS.md` as facts. The code, its structure, names and comments are not read for copying: `src/backend/someip_pip/` is written here from those facts and the firmware.
+
 ## May move, by package
 
 | Package | Starts from (nbtevo-carplay-advanced unless said) |

@@ -506,9 +506,56 @@ static void test_rle16_bgr(void)
   CHECK(na == nb && !memcmp(a, b, (size_t)na));  /* rle16x without bgr = rle16 */
 }
 
+/* chs_c05_rle32x: the fixed cut keeps 4 4 3 bits widened back to full scale, a gradient gets fewer distinct values and a smaller
+ * picture, transparent stays 0, rgb_bits 0 / 0x888 = rle32; the median cut leaves at most `colours` values */
+static void test_rle32_cut(void)
+{
+  enum { W = 64, H = 16 };
+  static uint32_t px[W * H], d[W * H];
+  static uint8_t a[W * H * 8 + 64], b[W * H * 8 + 64], sc[W * H * 4];
+  struct chs_picture p;
+  uint32_t i, j, k, ns;
+  int na, nb;
+  uint32_t seen[64];
+  for (j = 0; j < H; j++)
+    for (i = 0; i < W; i++) px[j * W + i] = 0xff000000u | (i * 4u) << 16 | (j * 16u) << 8 | (255u - i * 4u);
+  px[0] = 0; /* one clear pixel */
+  memset(&p, 0, sizeof p);
+  p.argb = px, p.w = W, p.h = H;
+  na = chs_c05_rle32(&p, a, sizeof a, sc);
+  nb = chs_c05_rle32x(&p, 0, 0, b, sizeof b, sc);
+  CHECK(na > 0 && na == nb && !memcmp(a, b, (size_t)na)); /* no cut = rle32 */
+  nb = chs_c05_rle32x(&p, 0, 0x888, b, sizeof b, sc);
+  CHECK(na == nb && !memcmp(a, b, (size_t)na)); /* 8 8 8 = no cut */
+  nb = chs_c05_rle32x(&p, 0, 0x443, b, sizeof b, sc);
+  CHECK(nb > 0 && nb < na); /* fewer levels, longer runs */
+  CHECK(dec32(b, (unsigned)nb, W, H, d));
+  CHECK(d[0] == 0); /* clear stays clear */
+  ns = 1;
+  for (k = 1; k < W * H; k++) {
+    uint32_t v = d[k], r = v & 0xff, g = v >> 8 & 0xff, bl = v >> 16 & 0xff;
+    /* widened by bit replication: R and G a multiple of 0x11, B one of the 8 levels of 3 bits */
+    if (v >> 24 != 0xff || r % 0x11 || g % 0x11 || ((bl >> 5) << 5 | (bl >> 5) << 2 | (bl >> 6)) != bl) ns = 0;
+  }
+  CHECK(ns);
+  /* full scale survives: the pixel with blue 255 keeps 255 */
+  CHECK((d[1 * W + 0] >> 16 & 0xff) == 0xff);
+  nb = chs_c05_rle32x(&p, 8, 0x443, b, sizeof b, sc); /* a count wins over the bits */
+  CHECK(nb > 0 && dec32(b, (unsigned)nb, W, H, d));
+  ns = 0;
+  for (k = 0; k < W * H; k++) {
+    uint32_t m;
+    if (!d[k]) continue;
+    for (m = 0; m < ns && seen[m] != d[k]; m++) {}
+    if (m == ns && ns < 64) seen[ns++] = d[k];
+  }
+  CHECK(ns >= 2 && ns <= 8);
+}
+
 int main(int argc, char **argv)
 {
   test_rle16_bgr();
+  test_rle32_cut();
   test_text();
   test_scale();
   test_c05(argc > 1 ? argv[1] : 0);

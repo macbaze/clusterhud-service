@@ -91,7 +91,7 @@ void term_init(struct most_ctx *c, struct most_term *t, uint8_t slot)
   t->tx = 4;
   t->enc_fixed = -1;
   t->last_key = 0xFFFFFFFFu;
-  t->last_bar = -1;
+  t->last_bar = -2; /* not known */
   t->drawn_night = -1;
   t->last_text[0][0] = t->last_text[1][0] = t->last_text[2][0] = 1; /* not known */
   t->fresh = 1;
@@ -149,6 +149,7 @@ void term_use_map(struct most_ctx *c, struct most_term *t, const struct most_map
 {
   if (t->shown) draw_clear(c, t);
   t->map = *m;
+  t->bars_hid = 0; /* new handles: their bars hidden again (draw.c set_bar) */
   most_names_of(&t->map, most_handles(c, t), &t->names);
   t->visible = t->map.bufB; /* drawClear's rule: buffer B is the one shown when nothing is drawn */
   t->map_known = how;
@@ -521,7 +522,7 @@ void term_pump(struct most_ctx *c, struct most_term *t)
 {
   unsigned budget = 64;
   uint32_t now = most_now(c);
-  uint16_t pace = c->pref_wait ? c->pref_wait : t->pace_ms ? t->pace_ms : 300;
+  uint16_t pace = c->pref_wait ? c->pref_wait : t->pace_ms ? t->pace_ms : MOST_PACE_MS;
   if (!t->host || !c->link->registered) return;
   if (tx4_async(c, t)) {
     /* type 4 on probation over DSI (issue #46 branch, txSwitch): a picture call taken decides it; 3 refused as not available (0x41)

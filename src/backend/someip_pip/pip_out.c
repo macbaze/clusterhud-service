@@ -6,29 +6,30 @@
  * (/lib/graphics/omap5430_ES2_0/graphics-*.conf, started by /bin/start_screen.sh) gives QNX Screen two displays:
  * display 1 the central display (800x480 ... 1920x720 by coding) and display 2, always 800 x 480 @ 60 on the head
  * unit (hostname hu-omap), framebuffer class "framebuffer2" on pipeline 2. 800x480 is the frame the cluster's capture
- * takes, so display 2 is taken to be the video link (inferred, no file names it). We put an application window of our
- * own on it the way the unit's own programs make theirs (the call order of dev-ethervideo / EarlyVideoApp's CDisplay,
- * which pick a display from the context's display list, and of display_test's CPU-drawn window):
+ * takes, so the second entry of the context's display list is the video link. We put an application window of our
+ * own on it, made the way the head unit's own navigation makes its video window (a car's capture, reference only):
  *   screen_create_context(APPLICATION) -> DISPLAY_COUNT, DISPLAYS -> the second entry, checked to be 800x480 (SIZE)
- *   -> screen_create_window -> DISPLAY, USAGE, FORMAT RGBX8888, TRANSPARENCY NONE, BUFFER_SIZE, SIZE, POSITION,
- *   ZORDER, VISIBLE 0, ID_STRING -> screen_create_window_buffers(2) -> RENDER_BUFFERS, then POINTER and STRIDE of the
- *   back buffer.
+ *   -> screen_create_window -> DISPLAY, VISIBLE 0, ID_STRING, FORMAT RGBA8888, USAGE READ|WRITE, BUFFER_SIZE, SIZE,
+ *   SOURCE_SIZE, POSITION, TRANSPARENCY (the window's own, 0), GLOBAL_ALPHA 255 -> screen_create_window_buffers(2)
+ *   -> RENDER_BUFFERS, then POINTER and STRIDE of the back buffer.
  * Every number is in src/port/chs_port.h with the unit binary and address that pass it. Why these choices:
  *   - the second display list entry: the list follows the configuration's display ids (display_test takes entry 0
  *     for the central display); the entry must also be 800x480, else nothing opens. CHS_PIP_SCREEN_DISPLAY=<index>
  *     takes another entry (for a car where the order differs).
- *   - RGBX8888 + TRANSPARENCY NONE: row 0 is the frame header and the area outside the sink is 0, i.e. alpha 0 when
- *     read as BGRA; with blending the window below would show through and spoil the header. RGBX ignores the fourth
- *     byte and NONE switches blending off - the pair QNX's own screen_writer.so sets on the unit. RGBX8888 is a
- *     little-endian 0xXXRRGGBB word, i.e. bytes B, G, R, X: the order our frames already have.
+ *   - the ID_STRING is a number: the unit's window manager (LayerManagerService, a window-manager context that sees
+ *     every new window) decodes a title into the display (high nibble) and the surface number, places the window at
+ *     z-order 10000 - surface (LayerManagerService 0x1293ec) and logs any other title as "custom title not decoded"
+ *     (its string at 0x14de88; what it does then is not known). Ours is the title of display index 1, surface 9000
+ *     (the number 268444456), so the manager puts the window at z-order 1000; we set the same value ourselves.
+ *     9000 is the private surface number the reference deployment used; the head unit's own video window is 1056.
+ *   - RGBA8888, the window's own transparency and GLOBAL_ALPHA 255: the manager reads and sets SOURCE_SIZE and
+ *     GLOBAL_ALPHA of the windows it manages; the header row only arrives intact when the window keeps size, format and
+ *     blend as made (reference). The frame's own alpha is 255 where there is a picture and 0 elsewhere.
  *   - two buffers: we write the back buffer while the display scans out the posted one.
  *   - invisible until the first frame and again after pip_out_hide(): the window must not cover the navigation's own
  *     picture-in-picture map while we show nothing (pip.c hides it when playing stops or BMW's navigation takes over).
- *   - z-order PIP_SCREEN_ZORDER: the unit's window manager (LayerManagerService) places windows at 10000 - n
- *     (LayerManagerService 0x1293ec); ours is above that. Whether that wins over the navigation's layer is NOT verified.
- * Not verified on a car (docs/PIP_MODELS.md section 10): that display 2 is the link; that it is driven when the
- * navigation shows no picture-in-picture; that LayerManagerService (a window-manager context that sees every new
- * window) leaves our window where we put it; how the header row's bytes arrive over an RGB link.
+ * Not verified by us on a car (docs/PIP_MODELS.md section 10): that this window is what the video link shows; what the
+ * manager does with it; how the header row's bytes arrive over an RGB link.
  * A frame goes out whole from pip_out_begin(): one copy into the back buffer (row by row when the stride is not 3200)
  * and one screen_post_window. pip_out_pump() has nothing to do for the screen; pip_out_busy() stays 0.
  *
@@ -45,12 +46,12 @@
 #endif
 
 #ifdef PIP_SCREEN
-/* Above LayerManagerService's 10000 - n (see the header comment). Not verified against the navigation's layer. */
-#define PIP_SCREEN_ZORDER       100000
+/* What LayerManagerService gives the surface of our title (10000 - 9000, see the header comment). */
+#define PIP_SCREEN_ZORDER       1000
+#define PIP_SCREEN_SURFACE      9000u
 #define PIP_SCREEN_BUFFERS      2
 #define PIP_SCREEN_MAX_DISPLAYS 8
 #define PIP_SCREEN_DISPLAY      1      /* the display list entry taken by default: the second */
-#define PIP_SCREEN_ID           "clusterhud-pip"
 
 /* libscreen.so.1 (QNX 6.5 SP1 screen.h signatures; every name is in the .dynsym of the unit's libscreen.so.1; the
  * context, display, window and buffer handles are opaque pointers) */
@@ -90,6 +91,7 @@ static struct {
   void *ctx, *win;
   void *displays[PIP_SCREEN_MAX_DISPLAYS];
   uint8_t open, visible;
+  char id[16];                         /* the title: the display index in the high nibble, the surface below */
 } Q;
 #endif
 
@@ -248,22 +250,21 @@ static int scr_open(char *why, unsigned cap)
     return scr_fail(why, cap, "screen_create_window");
   }
   if (Q.win_set_pv(Q.win, SCREEN_PROPERTY_DISPLAY, &Q.displays[idx]) != 0) return scr_fail(why, cap, "set DISPLAY");
-  /* display_test's window on the unit uses the same three bits; WRITE is what our CPU copy needs */
-  if (scr_set1(SCREEN_PROPERTY_USAGE, SCREEN_USAGE_READ | SCREEN_USAGE_WRITE | SCREEN_USAGE_NATIVE) != 0)
-    return scr_fail(why, cap, "set USAGE");
-  if (scr_set1(SCREEN_PROPERTY_FORMAT, SCREEN_FORMAT_RGBX8888) != 0) return scr_fail(why, cap, "set FORMAT");
-  if (scr_set1(SCREEN_PROPERTY_TRANSPARENCY, SCREEN_TRANSPARENCY_NONE) != 0)
-    return scr_fail(why, cap, "set TRANSPARENCY");
+  /* the title first, as the navigation's own window has it (see the header comment) */
+  snprintf(Q.id, sizeof Q.id, "%u", ((uint32_t)idx << 28) + PIP_SCREEN_SURFACE);
+  if (scr_set1(SCREEN_PROPERTY_VISIBLE, 0) != 0) return scr_fail(why, cap, "set VISIBLE");
+  if (Q.win_set_cv(Q.win, SCREEN_PROPERTY_ID_STRING, (int)strlen(Q.id), Q.id) != 0)
+    return scr_fail(why, cap, "set ID_STRING");
+  if (scr_set1(SCREEN_PROPERTY_FORMAT, SCREEN_FORMAT_RGBA8888) != 0) return scr_fail(why, cap, "set FORMAT");
+  if (scr_set1(SCREEN_PROPERTY_USAGE, SCREEN_USAGE_READ | SCREEN_USAGE_WRITE) != 0) return scr_fail(why, cap, "set USAGE");
   if (scr_set2(SCREEN_PROPERTY_BUFFER_SIZE, (int)PIP_FRAME_W, (int)PIP_FRAME_H) != 0)
     return scr_fail(why, cap, "set BUFFER_SIZE");
   if (scr_set2(SCREEN_PROPERTY_SIZE, (int)PIP_FRAME_W, (int)PIP_FRAME_H) != 0) return scr_fail(why, cap, "set SIZE");
+  if (scr_set2(SCREEN_PROPERTY_SOURCE_SIZE, (int)PIP_FRAME_W, (int)PIP_FRAME_H) != 0)
+    return scr_fail(why, cap, "set SOURCE_SIZE");
   if (scr_set2(SCREEN_PROPERTY_POSITION, 0, 0) != 0) return scr_fail(why, cap, "set POSITION");
-  if (scr_set1(SCREEN_PROPERTY_ZORDER, PIP_SCREEN_ZORDER) != 0) return scr_fail(why, cap, "set ZORDER");
-  if (scr_set1(SCREEN_PROPERTY_VISIBLE, 0) != 0) return scr_fail(why, cap, "set VISIBLE");
-  /* a name for the logs. LayerManagerService decodes window titles into its surface ids and logs one like ours as
-   * "custom title not decoded" (its string at 0x14de80); what it does with such a window is not verified */
-  if (Q.win_set_cv(Q.win, SCREEN_PROPERTY_ID_STRING, (int)strlen(PIP_SCREEN_ID), PIP_SCREEN_ID) != 0)
-    return scr_fail(why, cap, "set ID_STRING");
+  if (scr_set1(SCREEN_PROPERTY_TRANSPARENCY, SCREEN_TRANSPARENCY_SOURCE) != 0) return scr_fail(why, cap, "set TRANSPARENCY");
+  if (scr_set1(SCREEN_PROPERTY_GLOBAL_ALPHA, 255) != 0) return scr_fail(why, cap, "set GLOBAL_ALPHA");
   if (Q.create_buffers(Q.win, PIP_SCREEN_BUFFERS) != 0) return scr_fail(why, cap, "screen_create_window_buffers(2)");
   r = scr_back(&buf, &px, &stride);
   if (r < 0) {

@@ -58,6 +58,7 @@ enum {
 #define MOST_TX4_SILENT_MS 8000 /* type 4 on probation over DSI: no answer in this long, none taken = failed (issue #46 branch) */
 #define MOST_TXC_FLUSH 0x100   /* TXControl value of the packetizer flush */
 #define MOST_CTRL_SET_MAX 50   /* FAMILIES "Control-channel Set size 50 bytes" */
+#define MOST_PACE_MS 100        /* single calls a profile gives no pacing for (0.5.11; was 300): FAMILIES "Pacing" */
 #define MOST_SEG_MAX_MIN 64      /* bmp_seg_max: the smallest limit taken (a 248 x 72 strip of ~3 KB then needs ~50 calls) */
 #define MOST_SEG_HIGH_MAX 57344 /* picture bytes in one type-1 C05 call: one MOST High block of up to 61 frames of 1006 (HMIEmu 2026-12-11) */
 #define MOST_TX_TERM 0xFF      /* a call that goes with the terminal's type */
@@ -211,7 +212,8 @@ struct most_term {
   int8_t drawn_night;               /* c->night when the picture went out (tones are day / night colours) */
   uint32_t last_key;                /* the fitted polygons and their palette indexes of the picture shown */
   char last_text[3][97];            /* ROAD, DISTANCE, UNIT as sent */
-  int16_t last_bar;                 /* the bar value sent, -1 hidden or not known */
+  int16_t last_bar;                 /* the bar value sent, -1 hidden, -2 not known (draw.c set_bar) */
+  uint8_t bars_hid;                 /* the frame's own / compact bars hidden once (set_bar); 0 after a forget */
   uint8_t side_shown, side_n;
   char side_line[2][97];
   uint8_t bmp_shown[CHS_AREAS];
@@ -286,6 +288,7 @@ struct most_ctx {
   uint8_t tmp[MOST_SEG_HIGH_MAX + 200]; /* one call assembled for the link (a type-1 C05 of up to 56 KB + header) */
   uint8_t sel_poll;                 /* switch hud_sel_poll: ask HUDSelection every 2 s (factory.c) */
   uint8_t knav_off;                 /* switch kombi_nav 0: no KombiSelection Set before pictures (CHS_QUIRK_KOMBI_NAV) */
+  uint16_t pref_bits;               /* switch bmp_bits: 0xRGB bits kept a channel of 0x81 pictures, 0x888 none; 0 = the profile's */
   uint8_t pref_col;                 /* switch bmp_colours: colours of a bitmap after the cut (2..255), 1 no cut, a tester's override; 0 = the profile's (0 = none) */
   uint8_t pref_noclear;             /* switch bmp_noclear 1: no RemoveAll before a C05 once the slot has shown one (C05 replaces it) */
   uint8_t pref_b2b;                 /* a bitmap's RemoveAll not waited for, its C05 right after (default; switch bmp_b2b 0 = off) */
@@ -293,7 +296,7 @@ struct most_ctx {
   uint16_t pref_seg;                /* switch bmp_seg: type-1 bitmap segment bytes, a test of the real unit; 0 = the rule */
   uint16_t pref_seg_max;            /* switch bmp_seg_max: no C05 segment longer than this (emulators); 0 = the rule alone */
   uint16_t pref_wait;               /* switch call_wait: a single call waits for its answer at most this many ms (1..1000), a test of
-                                     * the real unit; 0 = the display's pace_ms (300 if none) */
+                                     * the real unit; 0 = the display's pace_ms (MOST_PACE_MS if none) */
   uint8_t tx_mix;                   /* switch most_mix (on by default; 0 = off): on MOST High only the bitmap goes MOST High, the rest type 0 */
   uint8_t direct_foreign;           /* our link delivered another client's drawing call: forwarded messages (SEEN) are not used */
   uint8_t seen_any;                 /* a forwarded message came (logged once) */
@@ -316,9 +319,12 @@ uint16_t most_poly_points(struct most_ctx *c, struct most_term *t);
 uint16_t most_poly_count(struct most_ctx *c, struct most_term *t, uint8_t area);
 uint8_t most_poly_flags(struct most_ctx *c, struct most_term *t, uint8_t area);
 /* colours a bitmap is cut to before coding, 0 = none: the pref bmp_colours (a tester's override, 1 = none), else the client's
- * chs_bitmap.colours (2..255; p NULL: none), else the profile's (0 everywhere since 0.5.9); 0 for format 0x81, which is never
- * cut. With p NULL it is what chs_bitmap_info.colours reports: the cut forced whatever the client asks */
+ * chs_bitmap.colours (2..255; p NULL: none), else the profile's (0 everywhere since 0.5.9); the same for format 0x81 since 0.5.11.
+ * With p NULL it is what chs_bitmap_info.colours reports: the cut forced whatever the client asks */
 uint8_t most_bmp_colours(const struct most_ctx *c, const struct chs_profile_bitmap *b, const struct chs_picture *p);
+/* bits kept of each channel (0xRGB) of a format 0x81 picture that no count cuts: the pref bmp_bits (888 = none), else the profile's
+ * rgb_bits; 0 = all, and always 0 for other formats */
+uint16_t most_bmp_bits(const struct most_ctx *c, const struct chs_profile_bitmap *b);
 uint8_t most_text_roles(struct most_ctx *c, struct most_term *t, uint8_t area);
 uint16_t most_bar_handle(struct most_ctx *c, struct most_term *t);
 void most_buffer(struct most_ctx *c, struct most_term *t, uint16_t *w, uint16_t *h, uint8_t *src);

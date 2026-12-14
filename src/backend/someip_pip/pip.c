@@ -7,9 +7,9 @@
  *               its size; a new one is answered with SinkSwitchCompleted(selection, 0) - never while BMW's navigation
  *               guides. The selection also tells someip-ric where the guidance is (navi_here).
  *  session      the B006 session of someip-ric (ric_session.h). When a picture first goes out, and again every time a
- *               session opens or the sink size changes: ric_setResource(0x02000000, sink w x h) and
- *               ric_setGuidingData(HighBranch 0x03000000 -> 0x02000000); then the description names 0x03000000.
- *               clear() / video_stop() take the element out of the description again (the arrow comes back).
+ *               session opens or the sink changes: ric_checkResource(0x02000000), ric_setResource(0x02000000, the 800x480
+ *               backing, colour depth 0, packaging 1) and ric_setGuidingData(detailed maneuver 0x07000000 with the
+ *               resource as its high-guidance picture). clear() / video_stop() set that reference to "none" again.
  *  frames       a picture (bitmap, or a CHS_CODEC_RAW_BGRA video unit) is scaled with its aspect kept into the sink's
  *               size (chs_scale), laid into an 800x480 frame at row 1, header row 0 with a new frame id and the
  *               plane = selection, and handed to the output (pip_out.h). A unit that arrives while the previous frame
@@ -148,28 +148,27 @@ static void pip_summary(struct pip_ctx *p, uint32_t now)
 
 static int pip_setup(struct pip_ctx *p)
 {
-  uint8_t pl[40];
+  uint8_t pl[72];
   unsigned n;
-  uint16_t w, h;
-  uint8_t src;
   uint8_t d = pip_display_of(p->sel);
   if (d >= CHS_DISPLAYS || !ric_session_ready() || (p->factory >> d) & 1u) return -1;
-  pip_size(p, d, &w, &h, &src);
-  if (ric_session_room() < 2u * (RIC_HDR + sizeof pl)) return -1;
-  n = pip_pl_resource(pl, sizeof pl, ric_session_handle(), w, h);
+  if (ric_session_room() < 3u * (RIC_HDR + sizeof pl)) return -1;
+  n = pip_pl_check(pl, sizeof pl, ric_session_handle());
+  if (!n || ric_session_request(PIP_M_CHECK_RES, pl, n) < 0) return -1;
+  n = pip_pl_resource(pl, sizeof pl, ric_session_handle(), PIP_BACK_W, PIP_BACK_H);
   if (!n || ric_session_request(PIP_M_SET_RES, pl, n) < 0) return -1;
-  n = pip_pl_element(pl, sizeof pl, ric_session_handle());
+  n = pip_pl_attach(pl, sizeof pl, ric_session_handle(), PIP_RES_ID);
   if (!n || ric_session_request(PIP_M_GUIDING, pl, n) < 0) return -1;
   p->res_ok = 1;
-  p->res_w = w;
-  p->res_h = h;
+  p->res_w = PIP_BACK_W;
+  p->res_h = PIP_BACK_H;
   p->st.res_sent++;
-  ric_session_element(PIP_ELEM_ID);
+  ric_session_element(PIP_JUNC_ID);    /* the description names it: the emulated cluster shows no picture without (docs/PIP_MODELS.md, run f2) */
   p->element_on = 1;
   return 0;
 }
 
-/* a session (re)opened: the resource and element first, before the guidance names the element again */
+/* a session (re)opened: the resource and the detailed maneuver's reference first, before the guidance goes out */
 static void pip_on_open(void *user)
 {
   struct pip_ctx *p = (struct pip_ctx *)user;
@@ -179,8 +178,16 @@ static void pip_on_open(void *user)
 
 static void pip_unplay(struct pip_ctx *p)
 {
+  uint8_t pl[72];
+  unsigned n;
   p->playing = 0;
-  if (p->element_on) ric_session_element(0);
+  if (p->element_on) {
+    /* the detailed maneuver holds "no picture" again: the cluster's own view comes back (not while BMW's navigation
+     * guides: the request is refused then and its own graph replaces ours) */
+    n = pip_pl_attach(pl, sizeof pl, ric_session_handle(), PIP_UNSET);
+    if (n) (void)ric_session_request(PIP_M_GUIDING, pl, n);
+  }
+  ric_session_element(PIP_UNSET);
   p->element_on = 0;
   pip_out_hide();                      /* our window off the video link: the navigation's own picture again */
 }
@@ -380,8 +387,8 @@ static void pip_tick(void *ctx)
 
   if (f != p->factory) {
     p->factory = f;
-    /* BMW's map wins: we stop at once; someip-ric sends nothing while factory, so the description without our
-     * element only goes out with our next guidance after it */
+    /* BMW's map wins: we stop at once; someip-ric sends nothing while factory, so the detached reference only goes
+     * out with our next guidance after it */
     if (f && p->playing) pip_unplay(p);
     pip_changed(p, CHS_CHG_FACTORY | CHS_CHG_CAPS);
   }
@@ -529,10 +536,7 @@ static int pip_put(struct pip_ctx *p, uint8_t d, const struct chs_picture *pic)
   if (!p->frame_id) p->frame_id = 1;   /* the cluster wants a frame id different from the last one */
   if (pip_compose(p->frame, p->scratch, pic, w, h, p->frame_id, p->sel) < 0) return CHS_E_TOO_BIG;
   p->playing |= (uint8_t)(1u << d);
-  if (!p->res_ok || p->res_w != w || p->res_h != h) {
-    p->res_ok = 0;
-    (void)pip_setup(p);                /* not ready yet: tried again on every tick */
-  }
+  if (!p->res_ok) (void)pip_setup(p);   /* not ready yet: tried again on every tick */
   if (pip_out_begin(p->frame, p->frame_id) < 0) {
     p->st.frames_dropped++;
     return CHS_E_BUSY;
@@ -587,7 +591,7 @@ static void pip_forget(void *ctx, uint8_t d)
 {
   struct pip_ctx *p = (struct pip_ctx *)ctx;
   (void)d;
-  p->res_ok = 0;                       /* resource and element go out again with the next picture */
+  p->res_ok = 0;                       /* resource and reference go out again with the next picture */
 }
 
 void pip_get_stats(struct pip_stats *s)

@@ -38,8 +38,8 @@ static void test_open_sequence(void)
 {
   const char *want =
     "create_context 0;ctx_get_iv 59;ctx_get_pv 60;disp_get_iv d1 40;create_window;win_set_pv 11 d1;"
-    "win_set_iv 48 14;win_set_iv 14 9;win_set_iv 46 4;win_set_iv 5 800 480;win_set_iv 40 800 480;"
-    "win_set_iv 35 0 0;win_set_iv 54 100000;win_set_iv 51 0;win_set_cv 20 clusterhud-pip;create_buffers 2;"
+    "win_set_iv 51 0;win_set_cv 20 268444456;win_set_iv 14 8;win_set_iv 48 6;win_set_iv 5 800 480;win_set_iv 40 800 480;"
+    "win_set_iv 42 800 480;win_set_iv 35 0 0;win_set_iv 46 0;win_set_iv 16 255;create_buffers 2;"
     "win_get_pv 37;buf_get_pv b0 34;buf_get_iv b0 44;";
   setup(2, 800, 480, 3200, 0);
   CHECK(pip_out_open(g_name, sizeof g_name, g_why, sizeof g_why) == 1);
@@ -65,7 +65,7 @@ static void test_frames(void)
   fs_clear_log();
   CHECK(pip_out_begin(g_frame, 1) == 0);
   CHECK(!pip_out_busy());
-  CHECK(!strcmp(fs_log(), "win_get_pv 37;buf_get_pv b0 34;buf_get_iv b0 44;win_set_iv 54 100000;win_set_iv 51 1;"
+  CHECK(!strcmp(fs_log(), "win_get_pv 37;buf_get_pv b0 34;buf_get_iv b0 44;win_set_iv 54 1000;win_set_iv 51 1;"
                           "post b0 1 0,0,800,480 0;"));
   if (!has("post b0")) fprintf(stderr, "  got %s\n", fs_log());
   m = fs_mem(0);
@@ -108,7 +108,7 @@ static void test_failures(void)
     { "disp_get_iv", "get display SIZE failed (errno 12)" },
     { "create_window", "screen_create_window failed (errno 12)" },
     { "win_set_pv", "set DISPLAY failed (errno 12)" },
-    { "win_set_iv", "set USAGE failed (errno 12)" },
+    { "win_set_iv", "set VISIBLE failed (errno 12)" },
     { "win_set_cv", "set ID_STRING failed (errno 12)" },
     { "create_buffers", "screen_create_window_buffers(2) failed (errno 12)" },
     { "win_get_pv", "get RENDER_BUFFERS failed (errno 12, stride 0)" },

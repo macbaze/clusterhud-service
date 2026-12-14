@@ -177,7 +177,10 @@ static void measure_late(struct most_ctx *c, struct most_term *t, uint16_t h, ui
 
 void detect_on_size(struct most_ctx *c, struct most_term *t, uint16_t h, uint16_t w, uint16_t ht)
 {
-  if (h == pic_of("bmw-6wa")) t->pic5 = (uint32_t)w << 16 | ht;
+  if (h == pic_of("bmw-6wa")) {
+    t->pic5 = (uint32_t)w << 16 | ht;
+    t->bars_hid = 0; /* the compact HUD's bars are known by this size */
+  }
   if (t == primary(c)) {
     if (w && ht && h == pic_of("bmw-6wa")) {
       c->size5 = 1;

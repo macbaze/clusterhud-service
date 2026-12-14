@@ -101,4 +101,11 @@ WEAK int chs_c05_rle32(const struct chs_picture *p, uint8_t *out, uint32_t max, 
   (void)scratch;
   return fake_c05(p, out, max);
 }
+WEAK int chs_c05_rle32x(const struct chs_picture *p, uint8_t colours, uint16_t rgb_bits, uint8_t *out, uint32_t max, uint8_t *scratch)
+{
+  (void)colours;
+  (void)rgb_bits;
+  (void)scratch;
+  return fake_c05(p, out, max);
+}
 #endif

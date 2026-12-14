@@ -66,7 +66,7 @@ uint16_t chs_profile_refresh_ms(const struct chs_profile_display *pd, uint8_t ar
   if (pd && area < CHS_AREAS && pd->area[area].refresh_ms) return pd->area[area].refresh_ms;
   if (tx == 4) return 100;
   if (tx == 1) return (uint16_t)(calls * 40);
-  return (uint16_t)(calls * (pace_ms ? pace_ms : 110));
+  return (uint16_t)(calls * (pace_ms ? pace_ms : 100));
 }
 
 uint8_t chs_profile_text_roles(const struct chs_profile *p, uint8_t d, uint8_t area)

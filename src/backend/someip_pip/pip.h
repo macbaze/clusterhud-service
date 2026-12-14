@@ -3,14 +3,16 @@
  * Every message, field and condition, with its source, is in docs/PIP_MODELS.md.
  *
  * Three paths, all needed for a picture:
- *   B006 (shared with someip-ric, ric_session.h)  the video resource 0x02000000 (ric_setResource, sink size), a
- *        HighBranch guiding element that names it (ric_setGuidingData), and the maneuver description naming that
- *        element. The cluster draws the sink only inside its own guidance view.
+ *   B006 (shared with someip-ric, ric_session.h)  the video resource 0x02000000 (ric_checkResource, then
+ *        ric_setResource: the 800x480 backing, colour depth 0, packaging 1) and the detailed-maneuver model 0x07000000
+ *        that carries it as its high-guidance resource (ric_setGuidingData, model type 7), the way the head unit's own
+ *        navigation sets it up. The cluster draws the sink only inside its own guidance view.
  *   B009 DisplaySink (TCP 30503 + a SOME/IP-SD subscription)  event 8001 says which display the sink is on now
  *        (selection 0 HUD 277x160, 1 cluster 620x313 on g30-high); method 0001 SinkSwitchCompleted(selection, 0)
  *        confirms it.
- *   the video link  800x480 BGRA frames; row 0 is the frame header (frame id, display plane = selection, content
- *        type), the picture sits at rows 1.., columns 0.. in the sink's size. Output: pip_out.h.
+ *   the video link  800x480 BGRA frames; row 0 is the 84-byte frame header (frame id, display plane = selection,
+ *        content type, the map context word), the picture sits at rows 1.., columns 0.. in the sink's size.
+ *        Output: pip_out.h.
  *
  * Environment:
  *   CHS_PIP_SINK   "a.b.c.d:port" of B009 instead of 160.48.199.96:30503
@@ -52,11 +54,16 @@ extern const struct chs_backend chs_backend_pip;
 #define PIP_RES_ID         0x02000000u /* the first PictureInPicture resource of the ric_create answer */
 #define PIP_RES_TYPE       0x02u
 #define PIP_RES_CHOICE     3u          /* RICResourceUnion: PictureInPictureElement */
-#define PIP_COLOR_DEPTH    1u          /* supColorDepth of the ric_create answer */
-#define PIP_PACKAGING      0u          /* supColorPackaging */
-#define PIP_ELEM_ID        0x03000000u /* the first model of type 0x03 */
-#define PIP_ELEM_TYPE      0x03u
-#define PIP_ELEM_CHOICE    5u          /* GuidingData union: ManeuverHighBranchElement */
+#define PIP_BACK_W         800u        /* the resource's size: the whole video-link backing, whatever the sink's size */
+#define PIP_BACK_H         480u
+#define PIP_COLOR_DEPTH    0u          /* as the head unit's navigation sets it (docs/PIP_MODELS.md section 3) */
+#define PIP_PACKAGING      1u
+#define PIP_JUNC_ID        0x07000000u /* the first model of type 7: the detailed maneuver 0 that carries the resource */
+#define PIP_JUNC_TYPE      0x07u
+#define PIP_JUNC_CHOICE    6u          /* GuidingData union choice of that model */
+#define PIP_JUNC_MEMBER    54u         /* its member's length in bytes */
+#define PIP_UNSET          0xFFFFFFFFu /* "no resource": what a model holds until a picture is attached */
+#define PIP_M_CHECK_RES    0x0002u
 #define PIP_M_SET_RES      0x0003u
 #define PIP_M_GUIDING      0x000Bu
 
@@ -64,14 +71,16 @@ extern const struct chs_backend chs_backend_pip;
 #define PIP_FRAME_W        800u        /* the head unit's second display, the cluster's capture */
 #define PIP_FRAME_H        480u
 #define PIP_FRAME_BYTES    (PIP_FRAME_W * PIP_FRAME_H * 4u)
-#define PIP_HDR_BYTES      28u         /* used part of row 0: the 30-byte metadata entry less its 2 checksum bytes */
+#define PIP_HDR_BYTES      84u         /* row 0: the metadata, 84 bytes (the rest of the row is 0) */
+#define PIP_CTX_MAP        0x0FA2u     /* header bytes 18..19 with the cluster sink */
+#define PIP_CTX_HUD        0x0FA1u     /* and with the HUD sink */
 #define PIP_PIC_ROW        1u          /* first picture row */
 #define PIP_MAX_W          PIP_FRAME_W
 #define PIP_MAX_H          (PIP_FRAME_H - PIP_PIC_ROW)
 #define PIP_CONTENT        1u          /* content type byte; 1 in every experiment */
 #define PIP_FILL           0xFF000000u /* letterbox: opaque black */
 
-/* Writes the header row (PIP_HDR_BYTES; the rest of the row is left alone). */
+/* Writes the header row (PIP_HDR_BYTES, the rest of them 0): frame id, plane, content type, the sink's map context. */
 void pip_header(uint8_t *row, uint16_t frame_id, uint8_t plane, uint8_t content);
 /* Composes a picture into a frame: scaled with its aspect kept into w x h (letterboxed with PIP_FILL) at
  * row PIP_PIC_ROW, column 0, through scratch (w * h pixels); the rest of the frame transparent black; header row
@@ -79,8 +88,10 @@ void pip_header(uint8_t *row, uint16_t frame_id, uint8_t plane, uint8_t content)
 int  pip_compose(uint8_t *frame, uint32_t *scratch, const struct chs_picture *src, uint16_t w, uint16_t h,
                  uint16_t frame_id, uint8_t plane);
 /* The payloads (without the SOME/IP header). Each returns its length, 0 if cap is too small. */
+unsigned pip_pl_check(uint8_t *out, unsigned cap, uint32_t handle);
 unsigned pip_pl_resource(uint8_t *out, unsigned cap, uint32_t handle, uint16_t w, uint16_t h);
-unsigned pip_pl_element(uint8_t *out, unsigned cap, uint32_t handle);
+/* The detailed-maneuver model 0 with `resource` as its high-guidance picture (PIP_UNSET takes it away again). */
+unsigned pip_pl_attach(uint8_t *out, unsigned cap, uint32_t handle, uint32_t resource);
 unsigned pip_pl_switch_done(uint8_t *out, unsigned cap, uint8_t selection);
 /* A SOME/IP-SD message: FindService B009 + SubscribeEventgroup B009/1 eventgroup 1 with our TCP endpoint. */
 unsigned pip_sd_subscribe(uint8_t *out, unsigned cap, uint16_t session, uint32_t ip, uint16_t port, uint32_t ttl_s);

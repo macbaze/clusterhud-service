@@ -27,6 +27,7 @@ Reference documents for the detail behind these tables:
 | Type 4 answers | may come seconds late: the head unit's MOST chip decides when a packetizer batch goes out; allow up to 10 s before calling a batch unanswered | fw, ? |
 | Small bitmaps | a C05 whose whole message (10-byte header + data) fits 45 bytes can go on the control channel even when bitmaps otherwise go over MOST High | ? |
 | Points per polygon | 40 in a batch; on the control channel 96 as nbtevo-carplay-advanced 1.5.2 sends them (99 accepted by the function itself), except mini-digital: 10 | car, emu |
+| Pacing | 100 ms a call: the next single call goes on its answer or after 100 ms, whichever is first (every family since 0.5.11; the MINI F54's measured figure below, until then 300 ms on families without one) | car |
 | Batch size | about 1000 bytes | emu |
 | Control-channel Set size | 50 bytes | emu |
 | Handles | assigned by the cluster at CreateInstance; learnt from BMW navigation's 0x200 / 0x22B answers | car |
@@ -34,7 +35,7 @@ Reference documents for the detail behind these tables:
 | What apps send | drawings (`CHS_KIND_DRAWING`), never guidance data: GUIDANCE area takes polygons into the picture buffer plus the text roles ROAD, DISTANCE, UNIT; SIDE takes the text roles LINE1, LINE2 (frame-3 texts) and no polygons (its size is reported as 0 x 0) | choice |
 | Drawing size | the whole picture buffer (measured, else the profile's); `arrow` in the area info is the GUIDANCE box of each family below | choice |
 | Text length | 32 characters a line; longer is refused | choice |
-| Time per drawing (`refresh_ms`) | type 4: 100 ms a batch; type 0: calls × the family's pacing, 12 calls for an average drawing (1200 ms on the MINI HUD); type 1: 40 ms a call | emu, car |
+| Time per drawing (`refresh_ms`) | type 4: 100 ms a batch; type 0: calls × the pacing, 12 calls for an average drawing (1200 ms); type 1: 40 ms a call | emu, car |
 | Looks | not the service's: outline or filled, effect tone use, fill and blink are the app's. The rows below only say which colour index each tone maps to and what shapes the unit takes | choice |
 | Factory signs | another client's 0x21D/0x21E/0x20E/0x220/C05/C09 calls; C01 HUDSelection bit 0x4000 | car |
 | Colour table | up to 12 entries (index 0..11) reported as 0x00RRGGBB, transparent entries as `CHS_COLOUR_TRANSPARENT` (real black stays 0), an entry whose colour is not known as `CHS_COLOUR_UNKNOWN`; indexes 12 and up draw as 10. Values: docs/HUD_COLOURS.md (tools/hud_colours.py), checked by tools/check_profiles.py | fw |
@@ -96,7 +97,7 @@ Reference documents for the detail behind these tables:
 | Segment on MOST High | 57344 bytes (56 KB) a C05 call with type 1: one MOST High block; the cluster grants up to 61 frames of 1006 bytes a block for C05 (60 KB), so a whole full-colour picture goes as one call. Emulation 2026-12-11 (fixed MediaLB model and MOST High stand-in): 4 to 56 KB in one call each drew whole; 60 KB (62 frames) needs a second block and did not draw. Car unmeasured (plugin's Size probe). Bitmaps go as type 1 while the small calls stay on type 4 (as on the 6WB); switch bmp_tx 4 keeps them in the type 4 batches (390-byte records) | emu |
 | Colours after conversion | the client's `chs_bitmap.colours`, as the MINI F54 HUD; 8 up to 0.5.8 | choice |
 | Colours | one map for all (5 = green) | emu |
-| Colour table | HUD_COLOURS.md MINI digital: one table for cluster and HUD, day and night; tones route 5, context 5, effect 5 | fw |
+| Colour table | HUD_COLOURS.md MINI digital: one table for cluster and HUD, day and night; tones route 4 (white), context 3 (grey), effect 5 (green) | fw |
 | Picture-in-picture | none (layout constant 3) | emu |
 
 ## bmw-6wa — BMW F2x/F3x/F15… with 6WA cluster and HUD
@@ -123,11 +124,11 @@ Reference documents for the detail behind these tables:
 | Text coding | ISO-8859-15 first, then UTF-16BE, UTF-8 | emu |
 | GUIDANCE box | plane 221x158, picture placed at (66,18)–(166,143) | emu |
 | Polygons | filled, concave allowed (sent whole, as 1.5.2 does); kind 3 takes the colour; kind 2 (outline) is always grey 9C9C9C | emu |
-| Needs | SetVisibility as well as the buffer swap | emu |
 | Colours | index ≤ 11 into one of three tables (coding), day/night; effect colour 11 on the cluster, 6 on the HUD at night | emu |
 | Colour table (cluster) | HUD_COLOURS.md BMW 6WB 82/00 table 0 (coding 0, 3 or blank); tables 1 and 2 are chosen by cluster coding the head unit cannot read: reported as guessed | fw |
 | Colour table (HUD, instance 0x02) | HUD_COLOURS.md BMW 6WB 82/02 table 0, reported as guessed; tones route 4, context 3, effect 11 by day, 6 at night | fw |
 | Bitmap format | C05 format 0x81: 32-bit RLE, ABGR | emu, ref |
+| Bitmap colours | cut to 4096 colours by default: 4 bits of each channel (`rgb_bits` 0x444), each level widened back to full scale; a 32-bit pixel costs twice the MINI's 16-bit one and fewer levels give longer runs. Ten Apple Maps pictures of the HUD's whole map area (482x211, day and night), encoded and decoded: 1,562 KB in all colours (7 of 10 over the 135,540-byte slot), 1,082 KB in 4096 (3 over), 972 KB in 2048 (4 4 3, 2 over), 917 KB in 1024 (3 4 3, 1 over), 747 KB in 512 (3 3 3). Unequal bits tint greys (3 4 3: grey roads pink, pale backgrounds yellow; 4 4 3: blue); every cut turns the palest day-map shades (beige, light grey edges) white. Night maps look alike at every cut. A colour count (2..255, `chs_bitmap.colours` or pref `bmp_colours`) median-cuts instead, as on the MINI units; pref `bmp_bits 8 8 8` sends every colour. Our choice, not a unit figure | ? |
 | Bitmap slots | 0x13 0x14 0x18 0x19 0x27 0x28 0x2C 0x2D | emu |
 | Bitmap origin (HUD) | junction-view origin at plane (196,62); x ≥ -196, y ≥ -62 | emu |
 | Bitmap extended box (HUD) | 482x211 at (-194,-49) | emu |
@@ -148,6 +149,7 @@ Reference documents for the detail behind these tables:
 | Transport | MOST; set S plus C00, no C07/C08/C09 | fw |
 | Display | 960x160 | fw |
 | Everything else | as bmw-6wb until seen otherwise | ? |
+| Taken from bmw-6wb (0.5.11) | its quirks (bitmaps never in a batch, kind 2 always grey); text coding 1 (ISO-8859-15 first); its handles 0x17 frame, 0x1a street, 0x1b distance, 0x1c unit, 0x1f/0x20 pictures, bar 0x35, frame 3 0x26 with texts 0x2a and 0x2b, junction view 0x2C 0x2D | ? |
 | Colour table | not known (HUD_COLOURS.md covers no L6BO unit): none reported; tones as "Common to every MOST family" | ? |
 
 ## g30-mid — G-series mid cluster (IC_MID-JCI)
