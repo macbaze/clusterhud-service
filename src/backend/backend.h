@@ -29,7 +29,9 @@ struct chs_profile_bitmap {
   uint32_t max_segment_ctrl_bytes; /* per call when bitmaps fall back to the control channel, 0 = same */
   uint32_t max_segment_high_bytes; /* per C05 call on MOST High (types 1..3), 0 = 2002, at most MOST_SEG_HIGH_MAX (57344) */
   uint16_t video_w, video_h;
-  uint8_t  video, video_codecs, video_decode, reserved3;
+  uint8_t  video, video_codecs, video_decode;
+  uint8_t  smooth;             /* format 0x81 with a fixed cut: Lee's sigma filter before it, stray pixels joined after (0.5.12;
+                                * render/c05.c); 0 = off (the switch bmp_smooth overrides it) */
 };
 
 struct chs_profile_area {

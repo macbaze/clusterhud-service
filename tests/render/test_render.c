@@ -508,6 +508,44 @@ static void test_rle16_bgr(void)
 
 /* chs_c05_rle32x: the fixed cut keeps 4 4 3 bits widened back to full scale, a gradient gets fewer distinct values and a smaller
  * picture, transparent stays 0, rgb_bits 0 / 0x888 = rle32; the median cut leaves at most `colours` values */
+/* 0.5.12: smoothing before the cut evens out texture in flat areas and keeps a 1-pixel line and the clear pixels */
+static void test_rle32_smooth(void)
+{
+  enum { W = 64, H = 16 };
+  static uint32_t px[W * H], d[W * H];
+  static uint8_t a[W * H * 8 + 64], b[W * H * 8 + 64], sc[W * H * 4 + 16];
+  struct chs_picture p;
+  uint32_t i, j, flat = 1;
+  int na, nb;
+  uint8_t *al = sc + ((4u - ((uint32_t)(unsigned long)sc & 3u)) & 3u); /* the service's scratch is malloc'ed: aligned */
+  for (j = 0; j < H; j++)
+    for (i = 0; i < W; i++) {
+      uint32_t g = (i + j) & 1 ? 137u : 119u; /* a checkerboard texture, 18 apart: two levels apart after the cut */
+      px[j * W + i] = i < 32 ? 0xff000000u | g << 16 | g << 8 | g : 0xff202020u;
+    }
+  for (j = 0; j < H; j++) px[j * W + 40] = 0xffffffffu; /* a white line on the dark half */
+  px[5 * W + 50] = 0; /* one clear pixel */
+  memset(&p, 0, sizeof p);
+  p.argb = px, p.w = W, p.h = H;
+  na = chs_c05_rle32s(&p, 0, 0x444, 0, a, sizeof a, al);
+  nb = chs_c05_rle32s(&p, 0, 0x444, 1, b, sizeof b, al);
+  CHECK(na > 0 && nb > 0 && nb < na / 2); /* the texture became runs */
+  CHECK(dec32(b, (unsigned)nb, W, H, d));
+  for (j = 1; j + 1 < H; j++)
+    for (i = 1; i < 31; i++)
+      if (d[j * W + i] != d[W + 1]) flat = 0;
+  CHECK(flat && (d[W + 1] & 0xff) == 0x88); /* the mean 128, cut to its level */
+  for (j = 0; j < H; j++) CHECK(d[j * W + 40] == 0xffffffffu && d[j * W + 39] == 0xff222222u);
+  CHECK(d[5 * W + 50] == 0);
+  CHECK(px[5 * W + 50] == 0 && px[40] == 0xffffffffu); /* the client's picture is not touched */
+  nb = chs_c05_rle32s(&p, 0, 0, 1, b, sizeof b, al); /* no cut: no smoothing */
+  na = chs_c05_rle32(&p, a, sizeof a, al);
+  CHECK(na == nb && !memcmp(a, b, (size_t)na));
+  nb = chs_c05_rle32s(&p, 8, 0x444, 1, b, sizeof b, al); /* a count wins: the median cut, unsmoothed */
+  na = chs_c05_rle32x(&p, 8, 0x444, a, sizeof a, al);
+  CHECK(na == nb && !memcmp(a, b, (size_t)na));
+}
+
 static void test_rle32_cut(void)
 {
   enum { W = 64, H = 16 };
@@ -556,6 +594,7 @@ int main(int argc, char **argv)
 {
   test_rle16_bgr();
   test_rle32_cut();
+  test_rle32_smooth();
   test_text();
   test_scale();
   test_c05(argc > 1 ? argv[1] : 0);

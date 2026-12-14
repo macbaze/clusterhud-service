@@ -69,6 +69,10 @@ int chs_c05_rle32(const struct chs_picture *p, uint8_t *out, uint32_t max, uint8
 /* ... with a colour cut: colours 2..255 median-cuts it (as 0x83's; scratch then needs w x h x 2 bytes), else rgb_bits 0xRGB keeps
  * that many bits of each channel (1..7; 8 or 0 = the channel as given; 0x444 = 4096 colours); colours 0 and rgb_bits 0 = rle32 */
 int chs_c05_rle32x(const struct chs_picture *p, uint8_t colours, uint16_t rgb_bits, uint8_t *out, uint32_t max, uint8_t *scratch);
+/* chs_c05_rle32x with smoothing (0.5.12): smooth 1 runs Lee's sigma filter twice before the fixed cut and joins stray pixels after
+ * it (c05.c); only with a cut (rgb_bits) and without a count. scratch must hold w x h x 4 bytes, 4-byte aligned. */
+int chs_c05_rle32s(const struct chs_picture *p, uint8_t colours, uint16_t rgb_bits, uint8_t smooth, uint8_t *out, uint32_t max,
+                   uint8_t *scratch);
 
 /* Scale src into dst (both ARGB8888), keeping the aspect, filling the rest
  * with `fill`. Nearest neighbour is enough. */

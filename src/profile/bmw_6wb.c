@@ -114,6 +114,7 @@ const struct chs_profile chs_profile_bmw_6wb = {
             .rgb_bits = 0x444,                 /* 4096 colours (4 bits a channel): 32-bit pixels cost twice the MINI's 16-bit ones
                                                 * and fewer levels give longer runs. Equal bits keep greys grey: 3 4 3 and 4 4 3
                                                 * tinted the light maps' grey roads pink / blue. bmp_bits 8 8 8: every colour */
+            .smooth = 1,                       /* Bitmap smoothing: flat areas evened out before the cut (82 % of the bytes) */
             .x_min = -196,                     /* Bitmap origin (HUD): x >= -196 */
             .y_min = -62,                      /* ... y >= -62 (junction-view origin at plane 196,62) */
             .extended = { -194, -49, 482, 211 }, /* Bitmap extended box 482x211 at (-194,-49) */
@@ -134,6 +135,7 @@ const struct chs_profile chs_profile_bmw_6wb = {
             .rgb_bits = 0x444,                 /* 4096 colours (4 bits a channel): 32-bit pixels cost twice the MINI's 16-bit ones
                                                 * and fewer levels give longer runs. Equal bits keep greys grey: 3 4 3 and 4 4 3
                                                 * tinted the light maps' grey roads pink / blue. bmp_bits 8 8 8: every colour */
+            .smooth = 1,                       /* Bitmap smoothing: flat areas evened out before the cut (82 % of the bytes) */
             .x_min = -196,
             .y_min = -62,
             .extended = { -194, -49, 482, 211 }, /* Bitmap extended box 482x211 at (-194,-49) */

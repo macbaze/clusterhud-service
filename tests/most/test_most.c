@@ -1797,6 +1797,37 @@ static void t_bar_bitmap(void)
   close_be();
 }
 
+/* 0.5.12: a 6WB picture is smoothed before its 4096-colour cut; the switch bmp_smooth 0 turns it off, bmp_bits changes the cut
+ * (with the stand-in encoder only: the real one does not say what it was asked) */
+extern int g_stub_smooth, g_stub_bits;
+static void t_6wb_smooth(void)
+{
+  static uint32_t px[64 * 32];
+  struct chs_picture p;
+  struct chs_limit lim;
+  unsigned k, round;
+  for (k = 0; k < 64 * 32; k++) px[k] = 0xff2040a0u;
+  memset(&p, 0, sizeof p);
+  p.argb = px, p.w = 64, p.h = 32;
+  p.x = -194, p.y = -49, p.flags = CHS_BMP_EXTENDED;
+  for (round = 0; round < 3; round++) {
+    wipe();
+    set_pref("family", "bmw-6wb");
+    set_pref("most_tx", "0");
+    if (round == 1) set_pref("bmp_smooth", "0");
+    if (round == 2) set_pref("bmp_bits", "3 4 3");
+    cluster(0x0101, 0x0102);
+    CHECK(open_be() == 0);
+    run(500);
+    g_stub_smooth = g_stub_bits = -1;
+    CHECK(B->show_bitmap(C, CHS_DISPLAY_HUD, CHS_AREA_MAP, &p, &lim) == CHS_OK);
+    run(1000);
+    STUB(g_stub_smooth == (round == 1 ? 0 : 1));
+    STUB(g_stub_bits == (round == 2 ? 0x343 : 0x444));
+    close_be();
+  }
+}
+
 /* 0.5.11: the 6WB cluster's picture buffer is not asked for its size (its answer was never used) */
 static void t_6wb_no_measure(void)
 {
@@ -2511,6 +2542,7 @@ int main(void)
   T(t_bar);
   T(t_bar_bitmap);
   T(t_6wb_no_measure);
+  T(t_6wb_smooth);
   T(t_side_marker);
   T(t_clear_helper);
   T(t_caps_levels);

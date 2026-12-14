@@ -309,6 +309,12 @@ static void read_prefs(struct most_ctx *c)
     c->pref_bits = (uint16_t)(v[0] << 8 | v[1] << 4 | v[2]);
     most_log(c, 1, "most: 32-bit bitmaps with %u %u %u bits a channel (switch bmp_bits)", (unsigned)v[0], (unsigned)v[1], (unsigned)v[2]);
   }
+  /* bmp_smooth 0 / 1: the 0x81 picture's smoothing before its cut off / on, whatever the profile says (0.5.12) */
+  c->pref_smooth = 0;
+  if (most_pref_word(c, "bmp_smooth", w, sizeof w) == 0 && (w[0] == '0' || w[0] == '1') && !w[1]) {
+    c->pref_smooth = (uint8_t)(w[0] == '1' ? 2 : 1);
+    most_log(c, 1, "most: 32-bit bitmaps smoothed before the cut: %s (switch bmp_smooth)", w[0] == '1' ? "on" : "off");
+  }
   /* on by default since 0.5.2 (F54 2026-12-11: ~110 ms a picture instead of ~200, drawn cleanly); bmp_b2b 0 waits for the clear's
    * answer as before */
   c->pref_b2b = (uint8_t)!(most_pref_word(c, "bmp_b2b", w, sizeof w) == 0 && w[0] == '0' && !w[1]);
@@ -583,6 +589,13 @@ uint16_t most_bmp_bits(const struct most_ctx *c, const struct chs_profile_bitmap
 {
   if (b->c05_format != 0x81) return 0;
   return c->pref_bits ? (c->pref_bits == 0x888 ? 0 : c->pref_bits) : b->rgb_bits;
+}
+
+/* whether a 0x81 picture is smoothed before its fixed cut: the switch bmp_smooth, else the profile's */
+uint8_t most_bmp_smooth(const struct most_ctx *c, const struct chs_profile_bitmap *b)
+{
+  if (b->c05_format != 0x81) return 0;
+  return c->pref_smooth ? (uint8_t)(c->pref_smooth == 2) : b->smooth;
 }
 
 static void fill_probe(struct most_ctx *c, struct most_term *t, const struct chs_profile_bitmap *b, struct chs_bitmap_info *out)

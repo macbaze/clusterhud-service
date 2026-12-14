@@ -65,11 +65,14 @@ static inline void put_abgr(struct wr *w, uint32_t v)
 struct src32 {
   const struct chs_picture *p;
   const uint8_t *s16, *lut;
+  const uint32_t *s32; /* the smoothed and cut picture (ABGR, 0 = nothing drawn), when smoothing ran */
   uint32_t w;
 };
 static inline uint32_t px32(const struct src32 *s, uint32_t i, uint32_t j)
 {
   uint32_t v;
+  if (s->s32)
+    return s->s32[j * s->w + i];
   if (s->s16) {
     uint32_t k = 2u * (j * s->w + i), r, g, b;
     v = (uint32_t)s->s16[k] << 8 | s->s16[k + 1];
@@ -107,12 +110,117 @@ static void lut_bits(uint8_t *t, uint32_t n)
 
 static uint8_t q_lut32[3 * 256]; /* static work memory, as the median cut's */
 
+/* ---- smoothing before a fixed cut (0.5.12) ----
+ * A 0x81 picture is stored as runs of equal pixels, so what costs bytes is every change of colour along a row, not the number of
+ * colours. Map pictures have faint texture and shading in their flat areas (building outlines, tree dots, gradients) that the cut
+ * leaves as many short runs. Lee's sigma filter (J.-S. Lee, "Digital image smoothing and the sigma filter", 1983) evens those out and
+ * keeps edges: each pixel becomes the mean of those of its 3 x 3 neighbours (itself included) whose every channel is within
+ * SIGMA_TOL of its own; across a road edge or a letter the other side is too different to count. Two passes, then the cut, then one
+ * stray pixel between two equal ones and within DESPECKLE_TOL of them takes their colour (it joins two runs into one).
+ * Ten Apple Maps pictures of the 6WB HUD's map area: 82 % of the bytes of the plain 4096-colour cut, none over the picture slot
+ * (3 of 10 before), text and roads unchanged. Integer only: the mean divides by 1..9 through a reciprocal table. */
+#define SIGMA_TOL 20u
+#define DESPECKLE_TOL 17u
+#define SMOOTH_MAX_W 1024u
+static uint32_t q_ring[2 * SMOOTH_MAX_W]; /* pass 2 in place: the rows above and of the pixel, as pass 1 left them */
+static const uint16_t q_recip[10] = { 0, 65535u, 32768u, 21846u, 16384u, 13108u, 10923u, 9363u, 8192u, 7282u }; /* ceil(2^16/n) */
+
+static inline uint32_t chan_far(uint32_t a, uint32_t b, uint32_t tol)
+{
+  uint32_t k;
+  for (k = 0; k < 24; k += 8) {
+    uint32_t x = a >> k & 0xffu, y = b >> k & 0xffu;
+    if ((x > y ? x - y : y - x) > tol)
+      return 1;
+  }
+  return 0;
+}
+/* the mean of the close neighbours of (i, j) in rows above / here / below (0 = no such row) */
+static uint32_t sigma_px(const uint32_t *up, const uint32_t *mid, const uint32_t *dn, uint32_t i, uint32_t W)
+{
+  const uint32_t *rows[3];
+  uint32_t c = mid[i], s0 = 0, s1 = 0, s2 = 0, n = 0, r, d;
+  if (!c)
+    return 0;
+  rows[0] = up;
+  rows[1] = mid;
+  rows[2] = dn;
+  for (r = 0; r < 3; r++) {
+    if (!rows[r])
+      continue;
+    for (d = 0; d < 3; d++) {
+      uint32_t x = i + d, v;
+      if (x == 0 || x > W) /* i - 1 .. i + 1, shifted by one */
+        continue;
+      v = rows[r][x - 1];
+      if (!v || chan_far(v, c, SIGMA_TOL))
+        continue;
+      s0 += v & 0xffu;
+      s1 += v >> 8 & 0xffu;
+      s2 += v >> 16 & 0xffu;
+      n++;
+    }
+  }
+  s0 = ((s0 + n / 2) * q_recip[n]) >> 16;
+  s1 = ((s1 + n / 2) * q_recip[n]) >> 16;
+  s2 = ((s2 + n / 2) * q_recip[n]) >> 16;
+  return 0xff000000u | s2 << 16 | s1 << 8 | s0;
+}
+/* smooth, cut and despeckle the picture into buf (W x H ABGR words); 0 = too wide for the ring */
+static int smooth32(const struct chs_picture *p, const uint8_t *lut, uint32_t *buf)
+{
+  uint32_t W = p->w, H = p->h, i, j;
+  uint32_t *prev = q_ring, *cur = q_ring + SMOOTH_MAX_W, *t;
+  if (W > SMOOTH_MAX_W)
+    return 0;
+  for (j = 0; j < H; j++) /* the picture as given, in ABGR, 0 = nothing drawn */
+    for (i = 0; i < W; i++)
+      buf[j * W + i] = abgr_of(row_px(p, i, j));
+  /* pass 1 and pass 2: each reads the rows as the pass before left them (the ring keeps the row above and this row) */
+  for (i = 0; i < 2; i++) {
+    for (j = 0; j < H; j++) {
+      uint32_t x, *row = buf + j * W;
+      for (x = 0; x < W; x++) /* a word loop: nothing of libc is linked on the unit */
+        cur[x] = row[x];
+      for (x = 0; x < W; x++)
+        row[x] = sigma_px(j ? prev : 0, cur, j + 1 < H ? row + W : 0, x, W);
+      t = prev;
+      prev = cur;
+      cur = t;
+    }
+  }
+  for (j = 0; j < H * W; j++) { /* the cut */
+    uint32_t v = buf[j];
+    if (v)
+      buf[j] = 0xff000000u | (uint32_t)lut[512 + (v >> 16 & 0xffu)] << 16 | (uint32_t)lut[256 + (v >> 8 & 0xffu)] << 8 | lut[v & 0xffu];
+  }
+  for (j = 0; j < H; j++) { /* a stray pixel between two equal ones (as cut, before this step) takes their colour */
+    uint32_t *row = buf + j * W, left;
+    if (W < 3)
+      continue;
+    left = row[0];
+    for (i = 1; i + 1 < W; i++) {
+      uint32_t m = row[i];
+      if (left && m && left == row[i + 1] && m != left && !chan_far(m, left, DESPECKLE_TOL))
+        row[i] = left;
+      left = m;
+    }
+  }
+  return 1;
+}
+
 int chs_c05_rle32(const struct chs_picture *p, uint8_t *out, uint32_t max, uint8_t *scratch)
 {
   return chs_c05_rle32x(p, 0, 0, out, max, scratch);
 }
 
 int chs_c05_rle32x(const struct chs_picture *p, uint8_t colours, uint16_t rgb_bits, uint8_t *out, uint32_t max, uint8_t *scratch)
+{
+  return chs_c05_rle32s(p, colours, rgb_bits, 0, out, max, scratch);
+}
+
+int chs_c05_rle32s(const struct chs_picture *p, uint8_t colours, uint16_t rgb_bits, uint8_t smooth, uint8_t *out, uint32_t max,
+                   uint8_t *scratch)
 {
   struct wr w;
   struct src32 s;
@@ -124,6 +232,7 @@ int chs_c05_rle32x(const struct chs_picture *p, uint8_t colours, uint16_t rgb_bi
   s.p = p;
   s.s16 = 0;
   s.lut = 0;
+  s.s32 = 0;
   s.w = W;
   if (colours >= 2 && scratch) { /* median cut, as 0x83's: on RGB555, then widened back to 8 bits a channel */
     for (j = 0; j < H; j++)
@@ -149,6 +258,9 @@ int chs_c05_rle32x(const struct chs_picture *p, uint8_t colours, uint16_t rgb_bi
     }
     if (any)
       s.lut = q_lut32;
+    /* smoothing: only with a cut (without one the smoothed shades would still all differ) and with room for the picture */
+    if (any && smooth && scratch && ((uint32_t)(unsigned long)scratch & 3u) == 0 && smooth32(p, q_lut32, (uint32_t *)(void *)scratch))
+      s.s32 = (const uint32_t *)(const void *)scratch;
   }
   w.out = out;
   w.max = max;

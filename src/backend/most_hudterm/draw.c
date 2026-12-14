@@ -904,7 +904,7 @@ int draw_bitmap(struct most_ctx *c, struct most_term *t, uint8_t area, const str
   if (need > c->scratch_n) return limit(lim, CHS_LIM_BYTES, (int32_t)c->scratch_n, (int32_t)need);
   out = c->comp + (t->slot ? c->comp_n : 0);
   max = b->max_picture_bytes && b->max_picture_bytes < c->comp_n ? b->max_picture_bytes : c->comp_n;
-  r = b->c05_format == 0x81 ? chs_c05_rle32x(p, most_bmp_colours(c, b, p), most_bmp_bits(c, b), out, max, c->scratch)
+  r = b->c05_format == 0x81 ? chs_c05_rle32s(p, most_bmp_colours(c, b, p), most_bmp_bits(c, b), most_bmp_smooth(c, b), out, max, c->scratch)
                             : chs_c05_rle16x(p, most_bmp_colours(c, b, p),
                                                                     (uint8_t)((c->prof->quirks & CHS_QUIRK_C05_BGR) != 0), out, max, c->scratch);
   if (r < 0) return limit(lim, CHS_LIM_BYTES, (int32_t)max, -r);

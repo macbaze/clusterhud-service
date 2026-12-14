@@ -288,6 +288,7 @@ struct most_ctx {
   uint8_t tmp[MOST_SEG_HIGH_MAX + 200]; /* one call assembled for the link (a type-1 C05 of up to 56 KB + header) */
   uint8_t sel_poll;                 /* switch hud_sel_poll: ask HUDSelection every 2 s (factory.c) */
   uint8_t knav_off;                 /* switch kombi_nav 0: no KombiSelection Set before pictures (CHS_QUIRK_KOMBI_NAV) */
+  uint8_t pref_smooth;              /* switch bmp_smooth: 0 = the profile's, 1 off, 2 on */
   uint16_t pref_bits;               /* switch bmp_bits: 0xRGB bits kept a channel of 0x81 pictures, 0x888 none; 0 = the profile's */
   uint8_t pref_col;                 /* switch bmp_colours: colours of a bitmap after the cut (2..255), 1 no cut, a tester's override; 0 = the profile's (0 = none) */
   uint8_t pref_noclear;             /* switch bmp_noclear 1: no RemoveAll before a C05 once the slot has shown one (C05 replaces it) */
@@ -329,6 +330,7 @@ uint8_t most_text_roles(struct most_ctx *c, struct most_term *t, uint8_t area);
 uint16_t most_bar_handle(struct most_ctx *c, struct most_term *t);
 void most_buffer(struct most_ctx *c, struct most_term *t, uint16_t *w, uint16_t *h, uint8_t *src);
 int most_pref_num(struct most_ctx *c, const char *key, uint32_t *v, unsigned max);
+uint8_t most_bmp_smooth(const struct most_ctx *c, const struct chs_profile_bitmap *b);
 int most_pref_word(struct most_ctx *c, const char *key, char *w, unsigned n);
 void most_set_profile(struct most_ctx *c, const struct chs_profile *p, uint8_t source, const char *why);
 void most_bind_terms(struct most_ctx *c);
