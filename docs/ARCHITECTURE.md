@@ -110,7 +110,7 @@ Three levels, per display and per area × kind (`struct chs_caps`):
 - `source` says whether the family was `measured` (the unit answered a probe), taken from a `profile`, or `guessed`.
 - `chs_bitmap_probe()` returns the nominal box, the allowed origin range including negative origins, the largest visible (extended) box, what each covers, formats, byte limits and the time one picture takes. Profile figures come at once; where the unit can be asked (ImageGetSize C04, both request forms) a measured answer follows and replaces them.
 - Unknown family: the generic profile for the transport, live probes filled in, everything else marked guessed.
-- Any change raises `CHS_EV_CAPS_CHANGED` and a new `generation`.
+- Any change raises `CHS_EV_CAPS_CHANGED` and a new `generation` - of the caps, and of an area's description (`chs_area_info`), which is not part of the caps on the wire: a description that changes while the caps stay (the picture buffer and the arrow box measured seconds after the registry named the terminal, handles learnt from the navigation, the limits of another transmission type) raises it just the same, since the client keeps its copy of a description until then (`core.c` `info_fingerprint`; in a car a client once drew for the guessed 170 x 120 on a 126 x 77 buffer and stayed on texts only).
 
 `/dev/shmem/clusterhud-state` holds `struct chs_caps` (with owners filled) so a menu or a shell script can read it without a session.
 

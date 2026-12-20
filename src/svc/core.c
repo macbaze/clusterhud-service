@@ -44,6 +44,7 @@ static struct {
   struct chs_env env;
   uint8_t  bmp_free_due; /* a picture went out of the back end: the owners of bitmap areas are told once the queue is empty */
   struct chs_caps caps, base;
+  uint32_t info_fp;     /* the area descriptions the caps of `base` went with (info_fingerprint) */
   uint8_t  caps_init;
   uint8_t  factory[CHS_DISPLAYS], fprev[CHS_DISPLAYS];
   struct area_st st[CHS_DISPLAYS][CHS_AREAS];
@@ -638,10 +639,38 @@ static void mask_kinds(unsigned i, struct chs_caps *c)
 
 static void fill_owners(void);
 
+/* The area descriptions (chs_area_info) do not go with the caps on the wire, and a client keeps its copy until the caps change.
+ * A description that changes without them - the picture buffer and the arrow box, measured seconds after the registry named the
+ * terminal; the handles learnt from the navigation; the limits of another transmission type - never reached a client that had asked
+ * before: in a car (2026-12-20) a client drew for the guessed 170 x 120 on a 126 x 77 buffer, was refused twice and showed texts
+ * only for the whole session. So they count for "changed": one fingerprint of the description of every area as its clients get it
+ * (core_area_info), over every field but `available` (it flips with each drawing). */
+static uint32_t info_fingerprint(void)
+{
+  const unsigned char *p;
+  uint32_t h = 2166136261u;
+  unsigned d, a, k;
+  for (d = 0; d < CHS_DISPLAYS; d++) {
+    for (a = 0; a < CHS_AREAS; a++) {
+      struct chs_area_info ai;
+      if (core_area_info((uint8_t)d, (uint8_t)a, &ai) < 0)
+        continue;
+      ai.available = 0;
+      p = (const unsigned char *)&ai;
+      for (k = 0; k < sizeof ai; k++)
+        h = (h ^ p[k]) * 16777619u;
+    }
+  }
+  return h;
+}
+
 static void caps_merge(void)
 {
   struct chs_caps m;
   unsigned i, d, a;
+  uint32_t fp = info_fingerprint(), fp_was = C.info_fp;
+  int same;
+  C.info_fp = fp;
   memset(&m, 0, sizeof m);
   m.size = sizeof m;
   m.night = 255;
@@ -667,12 +696,14 @@ static void caps_merge(void)
     C.factory[d] = m.display[d].factory ? 1 : 0;
   }
   m.generation = 0;
+  same = memcmp(&m, &C.base, sizeof m) == 0;
   if (!C.caps_init) {
     m.generation = 1;
     C.caps_init = 1;
-  } else if (memcmp(&m, &C.base, sizeof m) != 0) {
+  } else if (!same || fp != fp_was) {
     m.generation = C.caps.generation + 1;
-    chs_log(1, "core: capabilities changed, generation %u", (unsigned)m.generation);
+    chs_log(1, "core: capabilities changed, generation %u%s", (unsigned)m.generation,
+            same ? " (an area's description, the caps as before)" : "");
     C.base = m;
     C.base.generation = 0;
     C.caps = m;
