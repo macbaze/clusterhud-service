@@ -26,7 +26,7 @@ that run on real EntryNav2 cars (see "Prior art"). Nothing was tried on a car.
 | Firmware review of Entry Evo 002_079 (units, MOST stack, EB navigation's cluster path, Cinemo CarPlay) | side-session notes `local_2a9d550b…/entryevo-review.md`, `local_9979b101…/entryevo-plan.md` (2026-11-30) |
 | Extracted root file system of 3bb8 002_079_004 (436 MB, modes in `.manifest`), 3bbc navigation, 3bbf HMI | `~/.hmiemu-old/c05-work/entryevo/` (outside any repo) |
 | QEMU set-up of 2026-11-30 (Debian armmp 6.1 kernel, the car's busybox initrd, ext2 root image, `imcrelay` IPU stand-in, `fado.py`) | `~/.hmiemu-old/c05-work/entryevo/emu/` |
-| This branch's build and proof | `build_linux.sh`, `src/backend/most_hudterm/link_vmost.c`, `tools/linux/qemu/`, `docs/entrynav2/qemu-proof-2026-12-09.txt` |
+| The EntryNav2 target of `build.sh` and its proof | `build.sh` (target `entrynav2`), `src/backend/most_hudterm/link_vmost.c`, `tools/linux/qemu/`, `docs/entrynav2/qemu-proof-2026-12-09.txt` |
 | nivanikov/EntryNav2-CarPlay-Cluster (G21 + DKOMBI2, CarPlay arrows in the cluster, working, persistent) | github.com/nivanikov/EntryNav2-CarPlay-Cluster — PolyForm Noncommercial |
 | Jiraiya43/EntryNav2-Android-Auto (Android Auto on EntryNav2; cluster/HUD over SOME/IP on G20, over vMOST on F-series) | github.com/Jiraiya43/EntryNav2-Android-Auto — PolyForm Noncommercial |
 
@@ -117,7 +117,7 @@ Done in this branch (host tests and the QNX build unchanged):
 
 | Piece | QNX today | EntryNav2 | Size | State |
 |---|---|---|---|---|
-| Build target | `build.sh`: `armv7-none-eabi`, soft-float, link against an empty `libc.so.3` stand-in, import list checked by name | `TARGET=entrynav2 ./build.sh` → `build_entrynav2.sh`: `armv7-unknown-linux-gnueabihf`, hard-float, `-DCHS_LINUX`, into `plugin/entrynav2/` (service, client, draw library, `libchs-tool.so`, `clusterhud.version`). With a copy of the unit's root file system the link is made **against the unit's own** `libc.so.6` / `libdl.so.2` / `librt.so.1` with `-z defs`; without one, against stand-ins and a verified import list | 110 lines | done |
+| Build target | `build.sh`: `armv7-none-eabi`, soft-float, link against an empty `libc.so.3` stand-in, import list checked by name | `TARGET=entrynav2 ./build.sh` (the same `build.sh`, its `entrynav2` table; `build_entrynav2.sh` until 0.5.17): `armv7-unknown-linux-gnueabihf`, hard-float, `-DCHS_LINUX`, into `plugin/entrynav2/` (service, client, draw library, `libchs-tool.so`, `clusterhud.version`). With a copy of the unit's root file system the link is made **against the unit's own** `libc.so.6` / `libdl.so.2` / `librt.so.1` with `-z defs`; without one, against stand-ins and a verified import list | 110 lines | done |
 | Port header `chs_port.h` | QNX constants, `__get_errno_ptr`, BSD `sockaddr_in` with length byte, sockets in `libsocket.so.3` | `#elif defined(CHS_LINUX)` section: glibc ARM numbers (`O_NONBLOCK` 0x800, `MSG_DONTWAIT` 0x40, `CLOCK_MONOTONIC` 1, `O_CREAT` 0x40 …), `__errno_location`, Linux `sockaddr_in`, sockets looked up in `libc.so.6`; new `CHS_SHM_DEFAULT` / `CHS_HOME_DEFAULT` for every build (replacing 8 literals) | +130 lines | done; marks [L] link-checked, [Q] exercised in QEMU, [A] header values not yet exercised |
 | Start (`spawn.c`) | `spawnle(P_NOWAITO, "/bin/ksh", …)` | fork twice + `setsid` + `execle("/bin/sh", "-c", "… LD_PRELOAD=<home>/libclusterhud-svc.so exec /bin/cat")`; forwards `LD_LIBRARY_PATH` | +55 lines | done, proven in QEMU |
 | Service entry (`main_preload.c`, was `main_qnx.c`) | constructor of a preload into `/bin/cat` | the same file | 0 | proven |
@@ -159,7 +159,7 @@ changed (`snapshot=on`): a second initrd archive copies the libraries and two on
 
 Proven:
 
-1. `build_entrynav2.sh` (then `build_linux.sh`): client, service (with `most-hudterm` over vMOST and `someip-ric`) and the test tool link against the unit's
+1. The `entrynav2` target of `build.sh` (`build_entrynav2.sh`, before it `build_linux.sh`, at the time): client, service (with `most-hudterm` over vMOST and `someip-ric`) and the test tool link against the unit's
    glibc 2.15 with every symbol resolved.
 2. A client (`tools/target/chs_tool.c`, `CHS_TOOL=caps`, preloaded into `/bin/cat`) running **as `carplay` with CARPLAY's
    `LD_LIBRARY_PATH` and `KillMode=none`** found no service and **started it**: process `cat`, uid/gid 1081/1108, parent 1

@@ -58,9 +58,13 @@ Demos: `demo_nav` plays a scripted route: guidance data, and a `chsd_guidance()`
 ## Build for the head unit
 
 ```
-./build.sh           # plugin/libclusterhud.so, plugin/libclusterhud-svc.so and plugin/libclusterhud-draw.a
-RIC=0 ./build.sh     # without the SOME/IP guidance back end (MOST=0, PIP=0 likewise)
+./build.sh              # NBT Evo (the default): plugin/libclusterhud.so, plugin/libclusterhud-svc.so and plugin/libclusterhud-draw.a
+./build.sh entrynav2    # EntryNav2 / Entry Evo, from the same sources (TARGET=entrynav2 ./build.sh likewise) -> plugin/entrynav2/
+./build.sh all          # both head units
+RIC=0 ./build.sh        # without the SOME/IP guidance back end (MOST=0, PIP=0 likewise)
 ```
+
+The same tree builds both head units (clusters and HUDs are shared between the cars; the head unit's own link is the low level that differs): what is per head unit is the script's table and the `CHS_LINUX` sections (`docs/BUILD_RULES.md`, `docs/ENTRYNAV2.md`). An EntryNav2 build links against a copy of the unit's root file system when `ENTRY_ROOTFS` points at one, otherwise against stand-ins and a verified import list.
 
 Needs one pinned upstream LLVM (`toolchain.txt`, the same as nbtevo-carplay-advanced: clang with the ARM target (`-target armv7-none-eabi`, freestanding), `ld.lld`, `llvm-objdump`; macOS `brew install llvm lld`; `LLVM=<prefix>` picks it); the script stops with a message when one is missing or of another version. There are no system headers: target code includes `src/port/chs_port.h`. After linking, the script checks that no `__aeabi_*` helper is undefined and lists every undefined symbol of both libraries (the drawing helpers need `__aeabi_memcpy4`, which an app linking them gets from `src/port/chs_aeabi.c`), marking the ones no shipped plugin of nbtevo-carplay-advanced imports (look those up in the unit's `libc.so.3` before shipping). On the unit the service starts as `LD_PRELOAD=libclusterhud-svc.so /bin/cat`. Rules: `docs/BUILD_RULES.md`.
 

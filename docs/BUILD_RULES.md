@@ -40,7 +40,9 @@ The host build defines `CHS_HOST`. Code under `#ifdef CHS_HOST` may use the norm
 
 ## Target build (EntryNav2 / Entry Evo)
 
-Linux 3.12, Ubuntu EGLIBC 2.15, ARMv7 **hard-float** (docs/ENTRYNAV2.md). `TARGET=entrynav2 ./build.sh` runs `build_entrynav2.sh`:
+Linux 3.12, Ubuntu EGLIBC 2.15, ARMv7 **hard-float** (docs/ENTRYNAV2.md). The same `build.sh`, told the head unit: `./build.sh entrynav2`
+(or `TARGET=entrynav2 ./build.sh`); `./build.sh all` builds both. What differs is the script's table for the head unit (flags, link,
+imports, back ends, files left out), and the pinned LLVM of `toolchain.txt` is the same for both:
 
 ```
 clang -target armv7-unknown-linux-gnueabihf -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard -ffreestanding -fPIC -Os
@@ -53,6 +55,10 @@ The rules above hold unchanged (no system headers, no floating point, no divisio
 `librt.so.1` (glibc 2.15), the sockets are in `libc.so.6`, errno is `__errno_location()`, files the service or the client create are
 0666 / 0777 (`CHS_FILE_MODE`, `CHS_DIR_MODE`, `chs_shared()`), because the service may run as root or as `carplay`. Output:
 `plugin/entrynav2/`. QEMU check on the unit's own image: `tools/linux/qemu/run_proof.sh`.
+
+One tree for both head units: nothing of EntryNav2 needs a branch of its own. The low level differs (`CHS_LINUX` sections, the link files of
+`most_hudterm`, the start in `spawn.c`) and is kept in the package that needs it; everything above the back ends is written once and
+compiled for both. A change in shared code is built for both head units by `./build.sh all`.
 
 ## Layout and ownership
 

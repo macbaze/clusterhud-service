@@ -2,7 +2,7 @@
 # The QEMU proof of docs/ENTRYNAV2.md: the unit's own root file system (3bb8 002_079_004) booted on QEMU virt with a Debian armmp
 # kernel, as the Entry Evo session of 2026-11-30 set it up (files outside any repository, see docs/ENTRYNAV2.md "QEMU proof").
 # The root image is never written (snapshot=on): a second initrd archive copies out/linux/*.so and the proof units into the root
-# before switch_root. Run ./build_entrynav2.sh first. PROOF=unit: the optional clusterhud.service instead (chs-proof-unit.sh). Output: $WORK/boot.log, $WORK/fado.log.
+# before switch_root. Run ./build.sh entrynav2 first. PROOF=unit: the optional clusterhud.service instead (chs-proof-unit.sh). Output: $WORK/boot.log, $WORK/fado.log.
 #   EMU=<dir with vmlinuz, initrd.cpio.gz, root.img, src/fado.py>  WORK=<scratch dir>  tools/linux/qemu/run_proof.sh
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
